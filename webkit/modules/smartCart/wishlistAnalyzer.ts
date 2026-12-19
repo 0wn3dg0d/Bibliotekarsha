@@ -5,7 +5,7 @@ import {
   fetchExactBundleData,
   fetchGetItems,
   fetchUserData,
-  getCountryCode,
+  resolveCountryCode,
   resolveBundles,
   runConcurrent,
 } from './steamApi';
@@ -38,14 +38,14 @@ export async function analyzeWishlistGraph(
   onlyDiscounted: boolean,
   onProgress?: (msg: string) => void
 ): Promise<WishlistGraphResult> {
-  const cc = getCountryCode();
+  const cc = await resolveCountryCode();
   onProgress?.('Загружаем список желаемого и библиотеку...');
   const { ownedApps, ownedPackages, wishlistApps } = await fetchUserData();
 
   const unownedWishlist = wishlistApps.filter((id) => !ownedApps.has(id));
   if (unownedWishlist.length === 0) {
     return {
-      currencySymbol: detectCurrencySymbol(),
+      currencySymbol: detectCurrencySymbol(undefined, cc),
       totalWishlistCount: wishlistApps.length,
       scannedAppsCount: 0,
       onlyDiscounted,
@@ -96,7 +96,7 @@ export async function analyzeWishlistGraph(
 
   if (candidateBundleIds.size === 0) {
     return {
-      currencySymbol: detectCurrencySymbol(sampleFormattedPrice),
+      currencySymbol: detectCurrencySymbol(sampleFormattedPrice, cc),
       totalWishlistCount: wishlistApps.length,
       scannedAppsCount: appInfo.size,
       onlyDiscounted,
@@ -533,7 +533,7 @@ export async function analyzeWishlistGraph(
   }
 
   return {
-    currencySymbol: detectCurrencySymbol(sampleFormattedPrice),
+    currencySymbol: detectCurrencySymbol(sampleFormattedPrice, cc),
     totalWishlistCount: wishlistApps.length,
     scannedAppsCount: appInfo.size,
     onlyDiscounted,

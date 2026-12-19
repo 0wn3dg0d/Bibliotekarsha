@@ -4,7 +4,7 @@ import {
   fetchExactBundleData,
   fetchGetItems,
   fetchUserData,
-  getCountryCode,
+  resolveCountryCode,
   readCartEntries,
   resolveBundles,
   runConcurrent,
@@ -14,7 +14,7 @@ import { CartUpsellDeal, CartUpsellResult, DominoStepRef, ExactBundleData, Resol
 export async function analyzeCartWishlistUpsells(
   onProgress?: (msg: string) => void
 ): Promise<CartUpsellResult> {
-  const cc = getCountryCode();
+  const cc = await resolveCountryCode();
   onProgress?.('Читаем корзину, библиотеку и список желаемого...');
 
   const [{ ownedApps, ownedPackages, wishlistApps }, cartData] = await Promise.all([
@@ -23,7 +23,7 @@ export async function analyzeCartWishlistUpsells(
   ]);
 
   if (cartData.entries.length === 0) {
-    return { currencySymbol: detectCurrencySymbol(), cartGamesCount: 0, cartTotalCents: 0, deals: [] };
+    return { currencySymbol: detectCurrencySymbol(undefined, cc), cartGamesCount: 0, cartTotalCents: 0, deals: [] };
   }
 
   const wishlistSet = new Set<number>(wishlistApps.filter((id) => !ownedApps.has(id)));
@@ -61,7 +61,7 @@ export async function analyzeCartWishlistUpsells(
 
   if (cartAppIds.size === 0) {
     return {
-      currencySymbol: detectCurrencySymbol(),
+      currencySymbol: detectCurrencySymbol(undefined, cc),
       cartGamesCount: 0,
       cartTotalCents: cartData.currentTotalCents,
       deals: [],
@@ -141,7 +141,7 @@ export async function analyzeCartWishlistUpsells(
 
   if (synergyBundles.length === 0) {
     return {
-      currencySymbol: detectCurrencySymbol(sampleFormattedPrice),
+      currencySymbol: detectCurrencySymbol(sampleFormattedPrice, cc),
       cartGamesCount: cartAppIds.size,
       cartTotalCents: cartData.currentTotalCents,
       deals: [],
@@ -393,7 +393,7 @@ export async function analyzeCartWishlistUpsells(
   });
 
   return {
-    currencySymbol: detectCurrencySymbol(sampleFormattedPrice),
+    currencySymbol: detectCurrencySymbol(sampleFormattedPrice, cc),
     cartGamesCount: cartAppIds.size,
     cartTotalCents: cartData.currentTotalCents,
     deals,

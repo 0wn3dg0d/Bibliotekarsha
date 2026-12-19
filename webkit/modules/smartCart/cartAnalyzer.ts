@@ -5,7 +5,7 @@ import {
   fetchExactBundleData,
   fetchGetItems,
   fetchUserData,
-  getCountryCode,
+  resolveCountryCode,
   readCartEntries,
   resolveBundles,
   runConcurrent,
@@ -13,7 +13,7 @@ import {
 import { CartTarget, ExactBundleItem, PurchaseCandidate, ResolvedBundle, SmartCartResult } from './types';
 
 export async function analyzeSmartCart(onProgress?: (msg: string) => void): Promise<SmartCartResult> {
-  const cc = getCountryCode();
+  const cc = await resolveCountryCode();
   onProgress?.('Читаем библиотеку и корзину...');
 
   const [{ ownedApps, ownedPackages }, cartData] = await Promise.all([
@@ -23,7 +23,7 @@ export async function analyzeSmartCart(onProgress?: (msg: string) => void): Prom
 
   if (cartData.entries.length === 0) {
     return {
-      currencySymbol: detectCurrencySymbol(),
+      currencySymbol: detectCurrencySymbol(undefined, cc),
       currentTotalCents: 0,
       optimalTotalCents: 0,
       savingsCents: 0,
@@ -38,35 +38,48 @@ export async function analyzeSmartCart(onProgress?: (msg: string) => void): Prom
   const cartBundlesMap = await resolveBundles(cartBundleIds, cc);
 
   const targetPkgIdsSet = new Set<number>();
-  const domAppIds: number[] = [];
+  const bundleIncludedApps = new Set<number>();
+  const rawDomAppIds: number[] = [];
 
   for (const e of cartData.entries) {
-    if (e.type === 'package') {
-      if (e.id > 0) targetPkgIdsSet.add(e.id);
-      else domAppIds.push(-e.id);
-    } else {
+    if (e.type === 'bundle') {
       const b = cartBundlesMap[e.id];
       if (b) {
         b.packageids.forEach((pid, idx) => {
-          const aid = b.appids[idx];
+          const aid = Number(b.appids[idx] || 0);
+          if (aid > 0) bundleIncludedApps.add(aid);
           if (!ownedPackages.has(pid) && !(aid && ownedApps.has(aid))) targetPkgIdsSet.add(pid);
         });
       }
+    } else if (e.id > 0) {
+      targetPkgIdsSet.add(e.id);
+    } else {
+      rawDomAppIds.push(-e.id);
     }
   }
+
+  const domAppIds =
+    cartData.source === 'dom'
+      ? rawDomAppIds.filter((aid) => !bundleIncludedApps.has(aid))
+      : rawDomAppIds;
+  const domAppToPkg = new Map<number, number>();
 
   if (domAppIds.length > 0) {
     const appItems = await fetchGetItems(domAppIds.map((appid) => ({ appid })), cc, true);
     for (const it of appItems) {
+      const aid = Number(it?.appid || it?.id || 0);
       const selfPkg = extractSelfPackageOption(it);
-      if (selfPkg.pkgId > 0) targetPkgIdsSet.add(selfPkg.pkgId);
+      if (selfPkg.pkgId > 0) {
+        targetPkgIdsSet.add(selfPkg.pkgId);
+        if (aid > 0) domAppToPkg.set(aid, selfPkg.pkgId);
+      }
     }
   }
 
   const targetPkgIds = Array.from(targetPkgIdsSet);
   if (targetPkgIds.length === 0) {
     return {
-      currencySymbol: detectCurrencySymbol(),
+      currencySymbol: detectCurrencySymbol(undefined, cc),
       currentTotalCents: cartData.currentTotalCents,
       optimalTotalCents: cartData.currentTotalCents,
       savingsCents: 0,
@@ -252,15 +265,23 @@ export async function analyzeSmartCart(onProgress?: (msg: string) => void): Prom
   let currentTotalCents = cartData.currentTotalCents;
   if (currentTotalCents <= 0) {
     for (const e of cartData.entries) {
-      const k = e.type === 'bundle' ? `bundle:${e.id}` : `pkg:${e.id}`;
-      const found = candidates.find((c) => c.key === k);
-      if (found) currentTotalCents += found.priceCents;
+      if (e.type === 'package' && e.id < 0) {
+        const aid = -e.id;
+        if (cartData.source === 'dom' && bundleIncludedApps.has(aid)) continue;
+        const pid = domAppToPkg.get(aid);
+        const found = pid ? candidates.find((c) => c.key === `pkg:${pid}`) : undefined;
+        if (found) currentTotalCents += found.priceCents;
+      } else {
+        const k = e.type === 'bundle' ? `bundle:${e.id}` : `pkg:${e.id}`;
+        const found = candidates.find((c) => c.key === k);
+        if (found) currentTotalCents += found.priceCents;
+      }
     }
     if (currentTotalCents <= 0) currentTotalCents = targets.reduce((acc, t) => acc + t.basePriceCents, 0);
   }
 
   return {
-    currencySymbol: detectCurrencySymbol(sampleFormattedPrice),
+    currencySymbol: detectCurrencySymbol(sampleFormattedPrice, cc),
     currentTotalCents,
     optimalTotalCents,
     savingsCents: Math.max(0, currentTotalCents - optimalTotalCents),

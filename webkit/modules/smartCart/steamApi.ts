@@ -9,19 +9,51 @@ export function getSessionId(): string {
   return getCookie('sessionid');
 }
 
+let cachedCountryCode = '';
+
 export function getCountryCode(): string {
+  if (cachedCountryCode) return cachedCountryCode;
   try {
     const rawCfg = document.getElementById('application_config')?.getAttribute('data-config');
     if (rawCfg) {
       const cfg = JSON.parse(rawCfg);
       if (typeof cfg?.COUNTRY === 'string' && /^[A-Z]{2}$/i.test(cfg.COUNTRY)) {
-        return cfg.COUNTRY.toUpperCase();
+        cachedCountryCode = cfg.COUNTRY.toUpperCase();
+        return cachedCountryCode;
       }
     }
   } catch {}
   const raw = getCookie('steamCountry');
   const m = raw.match(/^([A-Z]{2})/i);
-  return m ? m[1].toUpperCase() : 'RU';
+  if (m) {
+    cachedCountryCode = m[1].toUpperCase();
+    return cachedCountryCode;
+  }
+  return 'RU';
+}
+
+export async function resolveCountryCode(): Promise<string> {
+  if (cachedCountryCode) return cachedCountryCode;
+  const fromDomOrCookie = getCountryCode();
+  if (cachedCountryCode) return fromDomOrCookie;
+
+  for (const url of ['https://store.steampowered.com/account/', 'https://store.steampowered.com/']) {
+    try {
+      const res = await fetch(url, { credentials: 'include' });
+      if (!res.ok) continue;
+      const html = await res.text();
+      const m =
+        html.match(/COUNTRY(?:&quot;|")\s*:\s*(?:&quot;|")([A-Z]{2})(?:&quot;|")/i) ||
+        html.match(/country_code(?:&quot;|")\s*:\s*(?:&quot;|")([A-Z]{2})(?:&quot;|")/i);
+      if (m?.[1]) {
+        cachedCountryCode = m[1].toUpperCase();
+        return cachedCountryCode;
+      }
+    } catch {}
+  }
+
+  cachedCountryCode = 'RU';
+  return cachedCountryCode;
 }
 
 export function getBudgetConfig(symbol: string): { defaultBudget: number; step: number; min: number; presets: number[] } {
@@ -44,7 +76,7 @@ export function formatMoney(cents: number, symbol: string): string {
   return neg ? `-${body}` : body;
 }
 
-export function detectCurrencySymbol(sampleFormatted?: string): string {
+export function detectCurrencySymbol(sampleFormatted?: string, ccOverride?: string): string {
   if (sampleFormatted) {
     if (/руб/i.test(sampleFormatted)) return 'руб.';
     if (/₴|uah/i.test(sampleFormatted)) return '₴';
@@ -55,7 +87,7 @@ export function detectCurrencySymbol(sampleFormatted?: string): string {
     const extracted = sampleFormatted.replace(/[\d\s.,\u00A0-]/g, '').trim();
     if (extracted) return extracted;
   }
-  const cc = getCountryCode();
+  const cc = ccOverride || getCountryCode();
   if (cc === 'RU') return 'руб.';
   if (cc === 'UA') return '₴';
   if (cc === 'KZ') return '₸';
@@ -71,6 +103,7 @@ export function extractSelfPackageOption(item: any): {
   const opts: any[] = Array.isArray(item?.purchase_options) ? item.purchase_options : [];
   const selfPkg =
     item?.self_purchase_option ||
+    opts.find((o) => o?.packageid && !o?.bundleid && Number(o?.final_price_in_cents || 0) > 0) ||
     opts.find((o) => o?.packageid && !o?.bundleid) ||
     (item?.best_purchase_option?.packageid && !item?.best_purchase_option?.bundleid ? item.best_purchase_option : null);
 
@@ -175,7 +208,7 @@ export async function readCartEntries(): Promise<{
   const seen = new Set<string>();
   const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="/bundle/"], a[href*="/app/"]'));
   for (const a of links) {
-    if (a.closest('[class*="ImpressionTrackedElement"]')) continue;
+    if (a.closest('#global_header, #footer, .responsive_page_menu_ctn, [class*="ImpressionTrackedElement"]')) continue;
     const bundleMatch = a.href.match(/\/bundle\/(\d+)/);
     const appMatch = a.href.match(/\/app\/(\d+)/);
     if (bundleMatch) {

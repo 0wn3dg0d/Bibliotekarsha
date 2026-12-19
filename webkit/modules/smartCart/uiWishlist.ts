@@ -468,6 +468,7 @@ export function renderWishlistTabView(
         st.textContent = msg;
       });
       runBtn.textContent = '⟳ Пересканировать';
+      renderModeControls();
       drawContent();
     } catch (err: any) {
       out.innerHTML = `<div class="bsh-sc-note" style="color:#f08a8a;">Ошибка анализа: ${escapeHtml(err?.message || String(err))}</div>`;
