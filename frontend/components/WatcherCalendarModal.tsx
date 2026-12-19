@@ -1,3 +1,4 @@
+import { resolveStoredHeaderUrl } from '../utils/steamText';
 import React, { useMemo, useState } from 'react';
 import { TrackedWishlistGame } from '../stores/watcher';
 
@@ -353,9 +354,7 @@ export function WatcherCalendarModal({ wishlistData, onClose, isNativePopup }: W
                             const approx = ['date_month', 'date_quarter', 'date_year'].includes(
                               g.releaseInfo.displayType || ''
                             );
-                            const img = g.header
-                              ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${g.appid}/${g.header}`
-                              : `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${g.appid}/header.jpg`;
+                            const img = resolveStoredHeaderUrl(g.appid, g.header);
                             return (
                               <a
                                 key={g.appid}

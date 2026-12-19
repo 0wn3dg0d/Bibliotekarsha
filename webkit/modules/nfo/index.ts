@@ -210,6 +210,8 @@ export function initStoreNfoModule(cfg: StoreWebkitConfig): void {
 
   let loadedOnce = false;
 
+  const escapeHtml = (s: string) =>
+    String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const getGameName = () => (document.querySelector('.apphub_AppName')?.textContent || '').trim();
 
   function renderHltbEntry(container: HTMLElement, entry: HltbEntry | null, allMatches?: HltbEntry[]): void {
@@ -279,7 +281,7 @@ export function initStoreNfoModule(cfg: StoreWebkitConfig): void {
 
     const res = await searchHltbForGame(appId!, gameName);
     if (res.status === 'error') {
-      bodyEl.innerHTML = `<div style="color:#ff7b72;">${res.error}</div>`;
+      bodyEl.innerHTML = `<div style="color:#ff7b72;">${escapeHtml(res.error || 'Ошибка')}</div>`;
       return;
     }
     if (res.status === 'not_found') {
@@ -358,10 +360,10 @@ export function initStoreNfoModule(cfg: StoreWebkitConfig): void {
     }
   }
 
-  async function loadZogCard(bodyEl: HTMLElement): Promise<void> {
+  async function loadZogCard(bodyEl: HTMLElement, forceRefresh = false): Promise<void> {
     bodyEl.innerHTML = `<div style="color:#8f98a0;">Поиск игры на ZoneOfGames.ru...</div>`;
     try {
-      const matches = await searchGamesOnZogStore(appId!, getGameName());
+      const matches = await searchGamesOnZogStore(appId!, getGameName(), forceRefresh);
       if (matches.length === 0) {
         bodyEl.innerHTML = `<div style="color:#8f98a0;">Игра не найдена в базе ZoneOfGames.</div>`;
         return;
@@ -413,7 +415,7 @@ export function initStoreNfoModule(cfg: StoreWebkitConfig): void {
       const maxRow = document.createElement('div');
       maxRow.className = 'bsh-nfo-stat-row';
       const namesHtml = topPlayers
-        .map((p) => `<a href="${p.profile}" target="_blank" class="bsh-nfo-link">${p.name}</a>`)
+        .map((p) => `<a href="${escapeHtml(p.profile)}" target="_blank" rel="noopener noreferrer" class="bsh-nfo-link">${escapeHtml(p.name)}</a>`)
         .join(', ');
       maxRow.innerHTML = `<span>Максимум:</span><span><span class="bsh-nfo-stat-val">${maxH.toFixed(1)} ч.</span> (${namesHtml})</span>`;
 
@@ -532,7 +534,7 @@ export function initStoreNfoModule(cfg: StoreWebkitConfig): void {
 
       overlay.querySelector('#bsh-nfo-refresh-all').addEventListener('click', triggerAll);
       overlay.querySelector('#bsh-nfo-reload-hltb').addEventListener('click', () => loadHltbCard(hltbBody));
-      overlay.querySelector('#bsh-nfo-reload-zog').addEventListener('click', () => loadZogCard(zogBody));
+      overlay.querySelector('#bsh-nfo-reload-zog').addEventListener('click', () => loadZogCard(zogBody, true));
       overlay.querySelector('#bsh-nfo-reload-friends').addEventListener('click', () => loadFriendsAndAchCard(friendsBody));
     }
 

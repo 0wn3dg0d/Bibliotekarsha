@@ -479,6 +479,8 @@ export function BshSettingsModal({ onClose, isNativePopup }: BshSettingsModalPro
                               setModuleEnabled(item.moduleId, next);
                             } else if (item.kind === 'webkit-bool' && item.webkitKey) {
                               updateIncognitoSettings({ [item.webkitKey]: next } as any);
+                              setNotice(`«${item.label}» — ${next ? 'включено' : 'отключено'} (для открытых вкладок магазина обновите страницу).`);
+                              return;
                             }
                             setNotice(`«${item.label}» — ${next ? 'включено' : 'отключено'}.`);
                           }}

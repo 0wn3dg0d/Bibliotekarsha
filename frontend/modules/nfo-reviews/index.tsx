@@ -299,6 +299,15 @@ function formatNumber(n: number): string {
   return n.toLocaleString('ru-RU');
 }
 
+function formatSharePct(part: number, total: number): string {
+  if (!total || total <= 0 || !part || part <= 0) return '0%';
+  const pct = (part / total) * 100;
+  if (pct < 0.001) return '<0.001%';
+  if (pct < 0.1) return pct.toFixed(3).replace(/\.?0+$/, '') + '%';
+  if (pct < 10) return pct.toFixed(2).replace(/\.?0+$/, '') + '%';
+  return pct.toFixed(1).replace(/\.0$/, '') + '%';
+}
+
 function reviewColor(pct: number | null | undefined, total: number): string {
   if (total === 0 || pct === null || pct === undefined) return '#929396';
   if (pct >= 70) return '#66c0f4';
@@ -308,7 +317,7 @@ function reviewColor(pct: number | null | undefined, total: number): string {
 
 async function fetchReviewSummary(appId: number, language: string): Promise<ReviewSummary | null> {
   const inputJson = encodeURIComponent(
-    JSON.stringify({ appid: appId, languages: [language], purchase_type: 1 })
+    JSON.stringify({ appid: appId, languages: [language], purchase_type: 1, num_per_page: 1 })
   );
   const url = `https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/?input_json=${inputJson}`;
   try {
@@ -626,8 +635,8 @@ function GlobalReviewsMonitorModal({
               label(context: any) {
                 const label = context.label || '';
                 const value = context.parsed || 0;
-                const pct = totalVisibleReviews > 0 ? ((value / totalVisibleReviews) * 100).toFixed(1) : '0';
-                const lines = [`${label}: ${formatNumber(value)} (${pct}%)`];
+                const pctStr = formatSharePct(value, totalVisibleReviews);
+                const lines = [`${label}: ${formatNumber(value)} (${pctStr})`];
                 if (label === 'Другие' && otherDetails.length > 0) {
                   lines.push('', 'Включает:', ...otherDetails.slice(0, 10));
                   if (otherDetails.length > 10) lines.push(`...и ещё ${otherDetails.length - 10}`);
@@ -818,7 +827,7 @@ function GlobalReviewsMonitorModal({
                     nonZeroLangs.map((data, idx) => {
                       const count = data.summary?.total_reviews || 0;
                       const pos = data.summary?.total_positive || 0;
-                      const pctTotal = totalReviews > 0 ? ((count / totalReviews) * 100).toFixed(1) : '0.0';
+                      const pctTotal = formatSharePct(count, totalReviews);
                       const pctPos = Math.round((pos / count) * 100);
                       return (
                         <tr key={data.langCode}>
@@ -832,7 +841,7 @@ function GlobalReviewsMonitorModal({
                           </td>
                           <td>{data.langName}</td>
                           <td className="col-count">{formatNumber(count)}</td>
-                          <td className="col-pct-total">{pctTotal}%</td>
+                          <td className="col-pct-total">{pctTotal}</td>
                           <td className="col-pct-pos">
                             <span style={{ color: reviewColor(pctPos, count) }}>{pctPos}%</span>
                           </td>

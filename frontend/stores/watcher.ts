@@ -1,3 +1,4 @@
+import { resolveSteamAssetUrl, unescapeHtml } from '../utils/steamText';
 import { getAccountDisplayLabel, getCurrentAccount, subscribeAccountChange, waitForAccountId } from '../services/accountContext';
 
 export interface RuSupportState {
@@ -559,8 +560,10 @@ async function fetchAppsAdaptive(
     }
 
     const missingIds = batch.filter((id) => !batchMap.has(id));
+    let ruOk = true;
     if (missingIds.length > 0) {
       const ruRes = await fetchSingleStoreRequest(missingIds, 'RU');
+      ruOk = ruRes.ok;
       if (ruRes.ok) {
         for (const item of ruRes.items) {
           const id = Number(item?.appid || item?.id);
@@ -570,9 +573,13 @@ async function fetchAppsAdaptive(
     }
 
     for (const id of batch) {
-      succeededIds.add(id);
       const found = batchMap.get(id);
-      if (found) itemsById.set(id, found);
+      if (found) {
+        succeededIds.add(id);
+        itemsById.set(id, found);
+      } else if (missingIds.length === 0 || ruOk) {
+        succeededIds.add(id);
+      }
       processed++;
     }
 
@@ -763,8 +770,8 @@ export async function runWatcherUpdate(): Promise<void> {
 
         const isUnavailable = item.visible === false || (item.success !== undefined && item.success !== 1);
         if (isUnavailable) {
-          const name = prev?.name || item.name || `Игра #${appid}`;
-          const header = prev?.header || item.assets?.header || null;
+          const name = prev?.name || unescapeHtml(item.name) || `Игра #${appid}`;
+          const header = resolveSteamAssetUrl(item.assets, 'apps', appid, 'header') || prev?.header || null;
           if (prev && !prev.isUnavailable) {
             newNotifs.push({
               id: makeNotifId(),
@@ -795,15 +802,15 @@ export async function runWatcherUpdate(): Promise<void> {
         const effectiveRu = status.hasLangData
           ? status.ru_support
           : prev?.ru_support || { supported: false, full_audio: false, subtitles: false };
-        const has_demo = Boolean(
-          item.related_items?.demo_appid ||
-            item.related_items?.demos ||
-            item.related_items?.standalone_demos ||
-            item.related_items?.standalone_demo_appid
-        );
-        const has_playtest = Boolean(item.related_items?.playtests);
-        const name = item.name || prev?.name || `Игра #${appid}`;
-        const header = item.assets?.header || prev?.header || null;
+        const hasNonEmpty = (v: any): boolean => (Array.isArray(v) ? v.length > 0 : Boolean(v));
+        const has_demo =
+          hasNonEmpty(item.related_items?.demo_appid) ||
+          hasNonEmpty(item.related_items?.demos) ||
+          hasNonEmpty(item.related_items?.standalone_demos) ||
+          hasNonEmpty(item.related_items?.standalone_demo_appid);
+        const has_playtest = hasNonEmpty(item.related_items?.playtests);
+        const name = unescapeHtml(item.name) || prev?.name || `Игра #${appid}`;
+        const header = resolveSteamAssetUrl(item.assets, 'apps', appid, 'header') || prev?.header || null;
 
         nextWishlistData[appid] = {
           name,
@@ -962,8 +969,8 @@ export async function runWatcherUpdate(): Promise<void> {
                 source: 'library',
                 changeType: 'delisted',
                 appid,
-                name: prev.name || item.name || `Игра #${appid}`,
-                header: prev.header || item.assets?.header || null,
+                name: prev.name || unescapeHtml(item.name) || `Игра #${appid}`,
+                header: resolveSteamAssetUrl(item.assets, 'apps', appid, 'header') || prev.header || null,
                 timestamp: Date.now(),
                 read: false,
               });
@@ -975,14 +982,14 @@ export async function runWatcherUpdate(): Promise<void> {
           continue;
         }
 
-        const name = item.name || prev?.name || '';
+        const name = unescapeHtml(item.name) || prev?.name || '';
         if (!name.trim()) {
           checkedSet.add(appid);
           delete nextOwnedData[appid];
           continue;
         }
 
-        const header = item.assets?.header || prev?.header || null;
+        const header = resolveSteamAssetUrl(item.assets, 'apps', appid, 'header') || prev?.header || null;
         const status = parseGameStatus(item);
         const effectiveRu = status.hasLangData
           ? status.ru_support

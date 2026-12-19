@@ -267,7 +267,7 @@ function injectUnlockedHtml(html: string, targetUrl: string, cfg: StoreWebkitCon
   `;
 
   let cleaned = html.replace(
-    /<script[^>]*src=["'][^"']*\/applications\/store\/main\.js[^"']*["'][^>]*><\/script>/gi,
+    /<script\b[^>]*\bsrc=["'][^"']*\/applications\/store\/main\.js[^"']*["'][^>]*><\/script>/gi,
     ''
   );
   cleaned = cleaned.includes('</head>')

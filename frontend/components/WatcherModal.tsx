@@ -1,3 +1,4 @@
+import { resolveStoredHeaderUrl } from '../utils/steamText';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   StoredWatcherProfileSummary,
@@ -689,9 +690,7 @@ export function WatcherModal({ onClose, isNativePopup }: WatcherModalProps) {
               </div>
             ) : (
               filtered.map((n) => {
-                const img = n.header
-                  ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${n.appid}/${n.header}`
-                  : `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${n.appid}/header.jpg`;
+                const img = resolveStoredHeaderUrl(n.appid, n.header);
                 return (
                   <div
                     key={n.id}

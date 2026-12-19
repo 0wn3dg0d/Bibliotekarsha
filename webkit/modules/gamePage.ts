@@ -474,6 +474,15 @@ function formatNumber(n: number): string {
   return n.toLocaleString('ru-RU');
 }
 
+function formatSharePct(part: number, total: number): string {
+  if (!total || total <= 0 || !part || part <= 0) return '0%';
+  const pct = (part / total) * 100;
+  if (pct < 0.001) return '<0.001%';
+  if (pct < 0.1) return pct.toFixed(3).replace(/\.?0+$/, '') + '%';
+  if (pct < 10) return pct.toFixed(2).replace(/\.?0+$/, '') + '%';
+  return pct.toFixed(1).replace(/\.0$/, '') + '%';
+}
+
 function getReviewClass(percent: number | null | undefined, totalReviews: number): string {
   if (totalReviews === 0 || percent === null || percent === undefined) return 'no_reviews';
   if (percent >= 70) return 'positive';
@@ -487,6 +496,7 @@ async function fetchReviewsSummary(appid: string, language: string): Promise<Rev
       appid: parseInt(appid, 10),
       languages: [language],
       purchase_type: 1,
+      num_per_page: 1,
     })
   );
   const url = `https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/?input_json=${inputJson}`;
@@ -826,8 +836,8 @@ export function initGamePageModule(cfg: StoreWebkitConfig): void {
                 label(context: any) {
                   const label = context.label || '';
                   const value = context.parsed || 0;
-                  const pct = totalVisibleReviews > 0 ? ((value / totalVisibleReviews) * 100).toFixed(1) : '0';
-                  const lines = [`${label}: ${formatNumber(value)} (${pct}%)`];
+                  const pctStr = formatSharePct(value, totalVisibleReviews);
+                  const lines = [`${label}: ${formatNumber(value)} (${pctStr})`];
                   if (label === 'Другие' && otherDetails.length > 0) {
                     lines.push('', 'Включает:', ...otherDetails.slice(0, 10));
                     if (otherDetails.length > 10) lines.push(`...и ещё ${otherDetails.length - 10}`);
@@ -902,7 +912,7 @@ ${pct.toFixed(0)}%`;
         continue;
       }
       const posCount = data.summary?.total_positive || 0;
-      const pctTotal = totalReviews > 0 ? ((reviewCount / totalReviews) * 100).toFixed(1) : '0.0';
+      const pctTotal = formatSharePct(reviewCount, totalReviews);
       const pctPos = Math.round((posCount / reviewCount) * 100);
       const revClass = getReviewClass(pctPos, reviewCount);
 
@@ -912,7 +922,7 @@ ${pct.toFixed(0)}%`;
         <td class="col-check"><input type="checkbox" class="chart-toggle-checkbox" data-lang-code="${data.langCode}" ${data.visible ? 'checked' : ''}></td>
         <td class="col-lang">${data.langName}</td>
         <td class="col-count">${formatNumber(reviewCount)}</td>
-        <td class="col-percent-total">${pctTotal}%</td>
+        <td class="col-percent-total">${pctTotal}</td>
         <td class="col-percent-pos"><span class="game_review_summary ${revClass}">${pctPos}%</span></td>
       `;
       tableBody.appendChild(row);

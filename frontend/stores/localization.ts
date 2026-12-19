@@ -1,7 +1,7 @@
 import { GameMeta, LocTier } from '../config/tiers';
 import { getAllUserCollectionsSafe, isRatable, isSteamApp, libraryApps } from '../lib/steam';
 
-const DB_NAME = 'BibliotekarshaDB_v7';
+const DB_NAME = 'BibliotekarshaDB_v8';
 const STORE_NAME = 'games';
 const CACHE_TTL = 14 * 24 * 60 * 60 * 1000;
 
@@ -10,6 +10,7 @@ const pendingIds = new Set();
 const inFlightIds = new Set();
 const retryCounts = new Map();
 const listeners = new Set();
+const batchListeners = new Set<() => void>();
 const progressListeners = new Set();
 
 export interface FetchProgress {
@@ -157,8 +158,17 @@ export function onMetaUpdate(fn: (appId: number, data: GameMeta | null) => void)
   return () => listeners.delete(fn);
 }
 
+export function onMetaBatchUpdate(fn: () => void): () => void {
+  batchListeners.add(fn);
+  return () => batchListeners.delete(fn);
+}
+
 function notify(appId: number, data: GameMeta | null): void {
   listeners.forEach((fn) => fn(appId, data));
+}
+
+function notifyBatch(): void {
+  batchListeners.forEach((fn) => fn());
 }
 
 export function requestMeta(appId: number): void {
@@ -224,9 +234,11 @@ interface StoreBrowseItem {
   is_early_access?: boolean;
   supported_languages?: StoreLanguageItem[];
   release?: {
+    is_early_access?: boolean;
     original_release_date?: number;
     original_steam_release_date?: number;
     steam_release_date?: number;
+    release_from_early_access_date?: number;
   };
   reviews?: { summary_filtered?: { review_count?: number; percent_positive?: number } };
   tagids?: number[];
@@ -283,16 +295,22 @@ function parseGameMeta(item: StoreBrowseItem | undefined): GameMeta {
   if (voice) tier = 'voice';
   else if (iface || subtitles) tier = 'subtitles';
 
-  const origTs = item?.release?.original_release_date || item?.release?.original_steam_release_date;
-  const relTs = origTs || item?.release?.steam_release_date;
+  const steamRelTs = Number(item?.release?.steam_release_date || 0);
+  const origRelTs = Number(item?.release?.original_release_date || 0);
+  const origSteamTs = Number(item?.release?.original_steam_release_date || 0);
+  const fromEaTs = Number(item?.release?.release_from_early_access_date || 0);
+  const origTs = origRelTs > 0 && origSteamTs > 0 ? Math.min(origRelTs, origSteamTs) : origSteamTs || origRelTs;
+  const relTs = origTs || steamRelTs;
+  const isFormerEaOrRerelease =
+    fromEaTs > 0 || (origTs > 0 && steamRelTs > 0 && steamRelTs - origTs >= 30 * 86400);
 
   return {
     tier,
     interface: iface,
     subtitles,
     voice,
-    isEarlyAccess: Boolean(item?.is_early_access),
-    hasOriginalReleaseDate: Boolean(origTs),
+    isEarlyAccess: Boolean(item?.is_early_access || item?.release?.is_early_access),
+    hasOriginalReleaseDate: isFormerEaOrRerelease,
     releaseYear: parseReleaseYear(relTs),
     reviewCount: item?.reviews?.summary_filtered?.review_count ?? 0,
     reviewPercent: item?.reviews?.summary_filtered?.percent_positive ?? 0,
@@ -358,8 +376,10 @@ async function processQueue(): Promise<void> {
       });
 
       const missingIds = batch.filter((id) => !itemsById.has(id));
+      let ruOk = true;
       if (missingIds.length > 0) {
         const ruRes = await fetchStoreBatch(missingIds, 'RU');
+        ruOk = ruRes.ok;
         if (ruRes.ok) {
           ruRes.items.forEach((item) => {
             const id = Number(item.appid || item.id);
@@ -369,16 +389,32 @@ async function processQueue(): Promise<void> {
       }
 
       const toSave: any[] = [];
+      let updatedAny = false;
       for (const appId of batch) {
         inFlightIds.delete(appId);
+        const item = itemsById.get(appId);
+        if (!item && !ruOk) {
+          const tries = (retryCounts.get(appId) ?? 0) + 1;
+          retryCounts.set(appId, tries);
+          if (tries <= 3) {
+            pendingIds.add(appId);
+            continue;
+          }
+        }
         retryCounts.delete(appId);
-        const parsed = parseGameMeta(itemsById.get(appId));
+        const parsed = parseGameMeta(item);
         cache.set(appId, parsed);
-        toSave.push([appId, parsed]);
+        updatedAny = true;
+        if (item || ruOk) {
+          toSave.push([appId, parsed]);
+        }
         notify(appId, parsed);
       }
 
       await saveBatchToDB(toSave);
+      if (updatedAny) {
+        notifyBatch();
+      }
       emitProgress();
 
       if (pendingIds.size > 0) {

@@ -1,5 +1,6 @@
 import { initStoreSalesMasterModule } from './modules/salesMaster';
 import { initWishlistGiftHelperModule } from './modules/wishlistGiftHelper';
+import { initSmartCart } from './modules/smartCart';
 import { initStoreCatalogModules } from './modules/catalog';
 import { initCommunityHomeInfoModule } from './modules/homeInfo';
 import { initCommunityHomeYoutubeFixModule } from './modules/homeYoutubeFix';
@@ -35,6 +36,7 @@ function runStoreModules(cfg: StoreWebkitConfig): void {
   initAccountIgnoredCleanerModule(cfg);
   initStoreCatalogModules(cfg);
   initWishlistGiftHelperModule(cfg);
+  initSmartCart(cfg);
   initStoreSalesMasterModule(cfg);
 }
 

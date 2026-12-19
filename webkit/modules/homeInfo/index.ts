@@ -1,3 +1,4 @@
+import { buildSteamAssetUrl, resolveSteamAssetUrl, unescapeHtml } from '../../shared/steamText';
 import {
   StoreWebkitConfig,
   fetchViaBackend,
@@ -175,6 +176,26 @@ export function initCommunityHomeInfoModule(cfg: StoreWebkitConfig): void {
       return cached.data;
     }
 
+    const jsonRes = await fetchViaBackend('https://store.steampowered.com/tagdata/populartags/russian');
+    if (jsonRes.ok && jsonRes.body) {
+      try {
+        const arr = JSON.parse(jsonRes.body);
+        if (Array.isArray(arr)) {
+          const tags: Record<string, string> = {};
+          for (const entry of arr) {
+            const id = Number(entry?.tagid);
+            const name = String(entry?.name || '').trim();
+            if (!isNaN(id) && id > 0 && name) tags[String(id)] = name;
+          }
+          if (Object.keys(tags).length > 0) {
+            memoryTags = tags;
+            await idbSet(TAGS_CACHE_KEY, { data: tags, timestamp: Date.now() });
+            return tags;
+          }
+        }
+      } catch {}
+    }
+
     const res = await fetchViaBackend('https://store.steampowered.com/search/?l=russian');
     if (res.ok && res.body) {
       try {
@@ -228,15 +249,15 @@ export function initCommunityHomeInfoModule(cfg: StoreWebkitConfig): void {
         gameDataMap[key] = {
           type,
           id,
-          name: item.name,
+          name: unescapeHtml(item.name || '') || undefined,
           assets: item.assets,
-          is_early_access: Boolean(item.is_early_access),
+          is_early_access: Boolean(item.is_early_access || item.release?.is_early_access),
           review_count: item.reviews?.summary_filtered?.review_count,
           percent_positive: item.reviews?.summary_filtered?.percent_positive,
-          short_description: item.basic_info?.short_description,
-          publishers: item.basic_info?.publishers?.map((p: any) => p.name).join(', '),
-          developers: item.basic_info?.developers?.map((d: any) => d.name).join(', '),
-          franchises: item.basic_info?.franchises?.map((f: any) => f.name).join(', '),
+          short_description: unescapeHtml(item.basic_info?.short_description || '') || undefined,
+          publishers: item.basic_info?.publishers?.map((p: any) => unescapeHtml(p.name)).filter(Boolean).join(', '),
+          developers: item.basic_info?.developers?.map((d: any) => unescapeHtml(d.name)).filter(Boolean).join(', '),
+          franchises: item.basic_info?.franchises?.map((f: any) => unescapeHtml(f.name)).filter(Boolean).join(', '),
           tagids: Array.isArray(item.tagids) ? item.tagids : [],
           language_support_russian: item.supported_languages?.find(
             (l: any) => (l.name && l.name.toLowerCase() === 'russian') || l.elanguage === 8
@@ -256,11 +277,9 @@ export function initCommunityHomeInfoModule(cfg: StoreWebkitConfig): void {
           const img = link.querySelector('img') as HTMLImageElement | null;
           const srcAttr = img?.getAttribute('src');
           if (img && (link.classList.contains('use-img-loading') || !srcAttr || srcAttr === BLANK_GIF)) {
-            const fallbackImg = item.assets?.small_capsule
-              ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/${dir}/${id}/${item.assets.small_capsule}`
-              : item.assets?.header
-              ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/${dir}/${id}/${item.assets.header}`
-              : `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/${dir}/${id}/header.jpg`;
+            const fallbackImg =
+              resolveSteamAssetUrl(item.assets, dir, id, 'small_capsule') ||
+              buildSteamAssetUrl(item.assets, dir, id, 'header');
 
             img.onload = () => {
               link.classList.remove('use-img-loading');
@@ -375,9 +394,7 @@ export function initCommunityHomeInfoModule(cfg: StoreWebkitConfig): void {
     const eaCls = data.is_early_access ? 'mushroom-early-access-yes' : 'mushroom-early-access-no';
 
     const dir = data.type === 'sub' ? 'subs' : 'apps';
-    const headerUrl = data.assets?.header
-      ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/${dir}/${data.id}/${data.assets.header}`
-      : `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/${dir}/${data.id}/header.jpg`;
+    const headerUrl = buildSteamAssetUrl(data.assets, dir, data.id, 'header');
 
     const tagsData = await loadSteamTags();
     const tagsHtml = (data.tagids || [])

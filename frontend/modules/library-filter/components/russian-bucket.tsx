@@ -4,7 +4,7 @@ import { LibraryRouletteModal } from '../../../components/LibraryRouletteModal';
 import { SmartFilterModal } from '../../../components/SmartFilterModal';
 import { AppFilter, libraryApps } from '../../../lib/steam';
 import { isScopeFilterActive, matchesGameMeta, resetScopeFilters, subscribeFilters } from '../../../stores/filters';
-import { cachedMeta, onMetaUpdate, requestAllLibraryMeta } from '../../../stores/localization';
+import { cachedMeta, onMetaBatchUpdate, requestAllLibraryMeta } from '../../../stores/localization';
 import { isModuleEnabled, subscribeSettings } from '../../../stores/settings';
 import { GLOBAL_SCOPE } from '../filter-patch';
 
@@ -102,7 +102,7 @@ export function RussianBucket({ appFilter, classes }: BucketProps) {
         rerender();
       }
     });
-    const unsubM = onMetaUpdate(() => {
+    const unsubM = onMetaBatchUpdate(() => {
       if (modalOpen || isScopeFilterActive(GLOBAL_SCOPE)) rerender();
     });
     const unsubS = subscribeSettings(() => rerender());

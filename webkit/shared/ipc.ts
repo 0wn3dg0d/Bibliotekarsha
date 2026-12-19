@@ -24,6 +24,7 @@ export interface StoreWebkitConfig {
   catalogFilters: boolean;
   catalogMassTools: boolean;
   wishlistGiftHelper: boolean;
+  smartCart: boolean;
   salesMaster: boolean;
   salesMasterAutoSearch: boolean;
   salesMasterAutoInsertTitle: boolean;
@@ -55,6 +56,7 @@ export const DEFAULT_WEBKIT_CONFIG: StoreWebkitConfig = {
   catalogFilters: true,
   catalogMassTools: true,
   wishlistGiftHelper: true,
+  smartCart: true,
   salesMaster: true,
   salesMasterAutoSearch: false,
   salesMasterAutoInsertTitle: false,

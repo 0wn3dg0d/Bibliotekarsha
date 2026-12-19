@@ -1,7 +1,7 @@
 import { BibliotekarshaModule } from '../../core/types';
 import { AppFilter, ReactRoot, classModuleFinder, findFiberProps, mountReact } from '../../lib/steam';
-import { subscribeFilters } from '../../stores/filters';
-import { onMetaUpdate } from '../../stores/localization';
+import { isScopeFilterActive, subscribeFilters } from '../../stores/filters';
+import { onMetaBatchUpdate } from '../../stores/localization';
 import { observeThrottled } from '../../utils/dom';
 import { BucketProps, PanelClasses, RussianBucket } from './components/russian-bucket';
 import { GLOBAL_SCOPE, installFilterPatch, rematchLibrary, uninstallFilterPatch } from './filter-patch';
@@ -76,7 +76,9 @@ function initLibraryFilter(doc: Document): () => void {
     }
   };
 
-  const stopMeta = onMetaUpdate(() => rematchLibrary());
+  const stopMeta = onMetaBatchUpdate(() => {
+    if (isScopeFilterActive(GLOBAL_SCOPE)) rematchLibrary();
+  });
   const stopFilters = subscribeFilters((changedScope) => {
     if (changedScope === GLOBAL_SCOPE) rematchLibrary();
   });

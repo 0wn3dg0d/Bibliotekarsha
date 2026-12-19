@@ -146,8 +146,10 @@ function fetch_url(options_json)
     clean_headers["User-Agent"] = user_agent
 
     if use_steam_auth and not has_cookie and #STEAM_AUTH_COOKIE > 0 then
-        clean_headers["Cookie"] = STEAM_AUTH_COOKIE
-        auth_injected = true
+        if url:match("^https://steamcommunity%.com/") then
+            clean_headers["Cookie"] = STEAM_AUTH_COOKIE
+            auth_injected = true
+        end
     end
 
     local timeout_sec = tonumber(opts.timeout) or 15

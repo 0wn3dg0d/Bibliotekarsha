@@ -1,3 +1,4 @@
+import { buildSteamAssetUrl, unescapeHtml } from '../../shared/steamText';
 import {
   StoreWebkitConfig,
   fetchViaBackend,
@@ -83,6 +84,8 @@ interface GamePairStore {
   friendData: ExtractedGameData | null;
   usData: ExtractedGameData | null;
 }
+
+const hasNonEmpty = (v: any): boolean => (Array.isArray(v) ? v.length > 0 : Boolean(v));
 
 const WGH_API_URL = 'https://api.steampowered.com/IStoreBrowseService/GetItems/v1';
 const WGH_CURRENCY_API_URL = 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/';
@@ -556,6 +559,25 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
       return cached.data;
     }
 
+    const jsonRes = await fetchViaBackend('https://store.steampowered.com/tagdata/populartags/russian');
+    if (jsonRes.ok && jsonRes.body) {
+      try {
+        const arr = JSON.parse(jsonRes.body);
+        if (Array.isArray(arr)) {
+          const tags: Record<string, string> = {};
+          for (const entry of arr) {
+            const id = Number(entry?.tagid);
+            const name = String(entry?.name || '').trim();
+            if (!isNaN(id) && id > 0 && name) tags[String(id)] = name;
+          }
+          if (Object.keys(tags).length > 0) {
+            await idbSet(WGH_TAGS_CACHE_KEY, { data: tags, timestamp: now });
+            return tags;
+          }
+        }
+      } catch {}
+    }
+
     const res = await fetchViaBackend(WGH_SEARCH_URL);
     if (res.ok && res.body) {
       try {
@@ -644,6 +666,16 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
     return steamPricingMatrices;
   };
 
+  const applyCountryCode = (rawCc: unknown): boolean => {
+    const cc = String(rawCc || '').trim().toUpperCase();
+    const entry = WGH_COUNTRY_CURRENCY_MAP[cc];
+    if (!entry) return false;
+    currentUserCountryCode = cc;
+    currentUserCurrencyCode = entry.code;
+    currentUserISOCurrencyCode = entry.iso.toUpperCase();
+    return true;
+  };
+
   const detectUserRegion = () => {
     const w = window as any;
     let found = false;
@@ -661,14 +693,30 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
       } catch {}
     }
 
-    if (!found && typeof w?.Config?.COUNTRY === 'string') {
-      const entry = WGH_COUNTRY_CURRENCY_MAP[w.Config.COUNTRY];
-      if (entry) {
-        currentUserCountryCode = w.Config.COUNTRY;
-        currentUserCurrencyCode = entry.code;
-        currentUserISOCurrencyCode = entry.iso.toUpperCase();
-        found = true;
+    if (!found) {
+      const appCfgEl = document.getElementById('application_config');
+      if (appCfgEl) {
+        try {
+          const userInfoRaw = appCfgEl.getAttribute('data-userinfo');
+          if (userInfoRaw) {
+            const ui = JSON.parse(userInfoRaw);
+            if (ui?.country_code && applyCountryCode(ui.country_code)) found = true;
+          }
+        } catch {}
+        if (!found) {
+          try {
+            const cfgRaw = appCfgEl.getAttribute('data-config');
+            if (cfgRaw) {
+              const c = JSON.parse(cfgRaw);
+              if (c?.COUNTRY && applyCountryCode(c.COUNTRY)) found = true;
+            }
+          } catch {}
+        }
       }
+    }
+
+    if (!found && typeof w?.Config?.COUNTRY === 'string') {
+      found = applyCountryCode(w.Config.COUNTRY);
     }
 
     if (!found && w?.g_rgWalletInfo?.wallet_currency) {
@@ -676,6 +724,11 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
       currentUserCountryCode = WGH_CURRENCY_CODE_TO_COUNTRY[currentUserCurrencyCode] || 'RU';
       currentUserISOCurrencyCode = (WGH_CURRENCY_CODE_TO_ISO[currentUserCurrencyCode] || 'rub').toUpperCase();
       found = true;
+    }
+
+    if (!found) {
+      const ccMatch = document.cookie.match(/(?:^|;\s*)steamCountry=([A-Z]{2})/i);
+      if (ccMatch?.[1]) found = applyCountryCode(ccMatch[1]);
     }
 
     if (!found) {
@@ -689,11 +742,54 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
     }
   };
 
+  const resolveMySteamId64 = async (): Promise<string> => {
+    const fromBackend = await getActiveSteamId64();
+    if (/^7656\d{13}$/.test(fromBackend)) return fromBackend;
+
+    const appCfgEl = document.getElementById('application_config');
+    if (appCfgEl) {
+      try {
+        const ui = JSON.parse(appCfgEl.getAttribute('data-userinfo') || '{}');
+        if (typeof ui?.steamid === 'string' && /^7656\d{13}$/.test(ui.steamid)) return ui.steamid;
+        if (ui?.accountid && Number(ui.accountid) > 0) {
+          return (76561197960265728n + BigInt(Number(ui.accountid))).toString();
+        }
+      } catch {}
+    }
+
+    const cookieMatch = document.cookie.match(/(?:^|;\s*)steamLoginSecure=(7656\d{13})/);
+    return cookieMatch ? cookieMatch[1] : '';
+  };
+
+  const resolveVanitySteamId64 = async (vanity: string): Promise<string> => {
+    try {
+      const res = await fetchViaBackend(
+        `https://steamcommunity.com/id/${encodeURIComponent(vanity)}/?xml=1`
+      );
+      if (res.ok && res.body) {
+        const m = res.body.match(/<steamID64>(7656\d{13})<\/steamID64>/i);
+        if (m?.[1]) return m[1];
+      }
+    } catch {}
+    return '';
+  };
+
   const extractAppIdsFromPage = async (): Promise<number[]> => {
     const w = window as any;
     let appIds: number[] = [];
     let ownerSteamId = '';
 
+    // 1. Определяем владельца списка из URL
+    const profileMatch = window.location.pathname.match(/\/wishlist\/profiles\/(7656\d{13})/i);
+    const vanityMatch = window.location.pathname.match(/\/wishlist\/id\/([^/?#]+)/i);
+
+    if (profileMatch?.[1]) {
+      ownerSteamId = profileMatch[1];
+    } else if (vanityMatch?.[1]) {
+      ownerSteamId = await resolveVanitySteamId64(decodeURIComponent(vanityMatch[1]));
+    }
+
+    // 2. Пробуем SSR, если он доступен в текущем мире
     if (typeof w?.SSR?.renderContext?.queryData === 'string') {
       try {
         const qd = JSON.parse(w.SSR.renderContext.queryData);
@@ -719,36 +815,17 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
       } catch {}
     }
 
-    if (appIds.length === 0) {
-      const profileMatch = window.location.pathname.match(/\/wishlist\/profiles\/(7656\d{13})/);
-      if (profileMatch) ownerSteamId = profileMatch[1];
-
-      if (ownerSteamId) {
-        try {
-          const res = await fetchViaBackend(
-            `https://api.steampowered.com/IWishlistService/GetWishlist/v1?steamid=${ownerSteamId}`
-          );
-          if (res.ok && res.body) {
-            const json = JSON.parse(res.body);
-            const items = json?.response?.items;
-            if (Array.isArray(items) && items.length > 0) {
-              appIds = items.map((it: any) => Number(it.appid)).filter((n: number) => n > 0);
-            }
-          }
-        } catch {}
-      }
+    const mySteamId = await resolveMySteamId64();
+    if (!ownerSteamId && !vanityMatch) {
+      ownerSteamId = mySteamId;
     }
 
-    const isVanityWishlistUrl = /\/wishlist\/id\/[^/]+/i.test(window.location.pathname);
-    let canUseSelfUserdata = !isVanityWishlistUrl;
-    if (canUseSelfUserdata && ownerSteamId) {
-      const mySteamId = await getActiveSteamId64();
-      if (mySteamId && ownerSteamId !== mySteamId) {
-        canUseSelfUserdata = false;
-      }
-    }
+    const isOwnWishlist = Boolean(
+      (!vanityMatch && !profileMatch) || (ownerSteamId && mySteamId && ownerSteamId === mySteamId)
+    );
 
-    if (appIds.length === 0 && canUseSelfUserdata) {
+    // 3. Для своего списка сначала пробуем dynamicstore/userdata (работает даже при приватном профиле)
+    if (appIds.length === 0 && isOwnWishlist) {
       try {
         const res = await fetch(`https://store.steampowered.com/dynamicstore/userdata/?_t=${Date.now()}`, {
           credentials: 'include',
@@ -762,10 +839,27 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
       } catch {}
     }
 
+    // 4. Публичный API списка желаемого (работает и для своего, и для любого чужого списка)
+    if (appIds.length === 0 && ownerSteamId) {
+      try {
+        const res = await fetchViaBackend(
+          `https://api.steampowered.com/IWishlistService/GetWishlist/v1?steamid=${ownerSteamId}`
+        );
+        if (res.ok && res.body) {
+          const json = JSON.parse(res.body);
+          const items = json?.response?.items;
+          if (Array.isArray(items) && items.length > 0) {
+            appIds = items.map((it: any) => Number(it.appid)).filter((n: number) => n > 0);
+          }
+        }
+      } catch {}
+    }
+
     if (appIds.length === 0 && Array.isArray(w?.g_rgWishlistData)) {
       appIds = w.g_rgWishlistData.map((it: any) => Number(it.appid)).filter((n: number) => n > 0);
     }
 
+    // 5. Последний резерв — видимые ссылки на странице
     if (appIds.length === 0) {
       appIds = Array.from(document.querySelectorAll('a[href*="/app/"]'))
         .map((a) => Number((a as HTMLAnchorElement).href.match(/\/app\/(\d+)/)?.[1]))
@@ -784,9 +878,9 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
         include_release: true,
         include_platforms: true,
         include_all_purchase_options: true,
-        include_screenshots: true,
-        include_trailers: true,
-        include_ratings: true,
+        include_screenshots: false,
+        include_trailers: false,
+        include_ratings: false,
         include_tag_count: 20,
         include_reviews: true,
         include_basic_info: true,
@@ -795,7 +889,7 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
         include_included_items: true,
         include_assets_without_overrides: true,
         apply_user_filters: false,
-        include_links: true,
+        include_links: false,
       },
     };
     const url = `${WGH_API_URL}?input_json=${encodeURIComponent(JSON.stringify(inputJson))}`;
@@ -815,10 +909,7 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
       if (!gameDataStore[appid]) {
         gameDataStore[appid] = { myData: null, friendData: null, usData: null };
       }
-      const headerFileName = item.assets?.header;
-      const imageUrl = headerFileName
-        ? `${WGH_IMAGE_BASE_URL}${appid}/${headerFileName}`
-        : `${WGH_IMAGE_BASE_URL}${appid}/header.jpg`;
+      const imageUrl = buildSteamAssetUrl(item.assets, 'apps', appid, 'header');
 
       const purchaseOption = item.best_purchase_option;
       const priceData = purchaseOption
@@ -835,7 +926,7 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
 
       gameDataStore[appid][dataType] = {
         appid: Number(item.appid || appid),
-        name: String(item.name || `App #${appid}`),
+        name: unescapeHtml(item.name) || `App #${appid}`,
         type: item.type,
         imageUrl,
         releaseDateTimestamp: item.release?.steam_release_date ? Number(item.release.steam_release_date) : null,
@@ -850,20 +941,19 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
         },
         canGift: Boolean(purchaseOption?.user_can_purchase_as_gift),
         priceData,
-        publishers: (item.basic_info?.publishers || []).map((p: any) => p.name).join(', '),
-        developers: (item.basic_info?.developers || []).map((d: any) => d.name).join(', '),
-        franchises: (item.basic_info?.franchises || []).map((f: any) => f.name).join(', '),
+        publishers: (item.basic_info?.publishers || []).map((p: any) => unescapeHtml(p.name)).filter(Boolean).join(', '),
+        developers: (item.basic_info?.developers || []).map((d: any) => unescapeHtml(d.name)).filter(Boolean).join(', '),
+        franchises: (item.basic_info?.franchises || []).map((f: any) => unescapeHtml(f.name)).filter(Boolean).join(', '),
         is_early_access: Boolean(item.is_early_access ?? item.release?.is_early_access),
         tagids: Array.isArray(item.tagids) ? item.tagids : [],
-        short_description: item.basic_info?.short_description,
+        short_description: unescapeHtml(item.basic_info?.short_description || '') || undefined,
         language_support_russian: item.supported_languages?.find((l: any) => l.elanguage === 8),
-        has_demo: Boolean(
-          item.related_items?.demo_appid ||
-            item.related_items?.demos ||
-            item.related_items?.standalone_demos ||
-            item.related_items?.standalone_demo_appid
-        ),
-        has_playtest: Boolean(item.related_items?.playtests),
+        has_demo:
+          hasNonEmpty(item.related_items?.demo_appid) ||
+          hasNonEmpty(item.related_items?.demos) ||
+          hasNonEmpty(item.related_items?.standalone_demos) ||
+          hasNonEmpty(item.related_items?.standalone_demo_appid),
+        has_playtest: hasNonEmpty(item.related_items?.playtests),
         is_coming_soon: Boolean(item.is_coming_soon || item.release?.is_coming_soon),
       };
     });
@@ -1062,21 +1152,34 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
       if (isVisible && filters.ratingMin !== null && gameData.reviewPercent < filters.ratingMin) isVisible = false;
       if (isVisible && filters.ratingMax !== null && gameData.reviewPercent > filters.ratingMax) isVisible = false;
 
-      if (isVisible && gameData.priceData) {
-        if (gameData.priceData.finalCents !== null) {
+      if (isVisible && (filters.priceMin !== null || filters.priceMax !== null)) {
+        if (gameData.priceData?.finalCents === null || gameData.priceData?.finalCents === undefined) {
+          isVisible = false;
+        } else {
           const price = gameData.priceData.finalCents / 100;
           if (filters.priceMin !== null && price < filters.priceMin) isVisible = false;
           if (isVisible && filters.priceMax !== null && price > filters.priceMax) isVisible = false;
         }
-        const discount = gameData.priceData.discountPercent || 0;
-        if (isVisible && filters.discountMin !== null && discount < filters.discountMin) isVisible = false;
-        if (isVisible && filters.discountMax !== null && discount > filters.discountMax) isVisible = false;
       }
 
-      if (isVisible && gameData.releaseDateTimestamp) {
-        const itemDate = gameData.releaseDateTimestamp * 1000;
-        if (filters.dateMin && itemDate < filters.dateMin) isVisible = false;
-        if (isVisible && filters.dateMax && itemDate > filters.dateMax) isVisible = false;
+      if (isVisible && (filters.discountMin !== null || filters.discountMax !== null)) {
+        if (!gameData.priceData) {
+          isVisible = false;
+        } else {
+          const discount = gameData.priceData.discountPercent || 0;
+          if (filters.discountMin !== null && discount < filters.discountMin) isVisible = false;
+          if (isVisible && filters.discountMax !== null && discount > filters.discountMax) isVisible = false;
+        }
+      }
+
+      if (isVisible && (filters.dateMin !== null || filters.dateMax !== null)) {
+        if (!gameData.releaseDateTimestamp) {
+          isVisible = false;
+        } else {
+          const itemDate = gameData.releaseDateTimestamp * 1000;
+          if (filters.dateMin !== null && itemDate < filters.dateMin) isVisible = false;
+          if (isVisible && filters.dateMax !== null && itemDate > filters.dateMax) isVisible = false;
+        }
       }
 
       if (isVisible && filters.lang !== 'any') {
@@ -1226,7 +1329,7 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
     h3.style.cssText = 'color: #67c1f5; margin-top: 0; padding-right: 24px;';
 
     const p = document.createElement('p');
-    p.innerHTML = description || 'Описание отсутствует.';
+    p.textContent = description || 'Описание отсутствует.';
     p.style.lineHeight = '1.6';
 
     box.append(closeB, h3, p);
@@ -1584,7 +1687,7 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
     for (const tagId of Object.keys(activeTagFilters)) {
       const row = document.createElement('div');
       row.className = 'wgh-tag-row';
-      row.innerHTML = `<span>${allTags[tagId] || `TagID: ${tagId}`}</span><input type="number" min="1" max="20" value="${activeTagFilters[tagId]}"><button type="button" class="wgh-tag-del">×</button>`;
+      row.innerHTML = `<span>${escapeHtml(allTags[tagId] || `TagID: ${tagId}`)}</span><input type="number" min="1" max="20" value="${activeTagFilters[tagId]}"><button type="button" class="wgh-tag-move" title="Перенести в исключения" style="background:#303d4e;color:#c6d4df;border:none;border-radius:3px;padding:2px 6px;cursor:pointer;font-size:11px;">→</button><button type="button" class="wgh-tag-del">×</button>`;
       const inp = row.querySelector('input') as HTMLInputElement;
       inp.onchange = () => {
         let v = parseInt(inp.value, 10);
@@ -1592,6 +1695,11 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
         if (v > 20) v = 20;
         activeTagFilters[tagId] = v;
         inp.value = String(v);
+      };
+      (row.querySelector('.wgh-tag-move') as HTMLButtonElement).onclick = () => {
+        delete activeTagFilters[tagId];
+        hiddenTagFilters[tagId] = true;
+        renderTagFilters();
       };
       (row.querySelector('.wgh-tag-del') as HTMLButtonElement).onclick = () => {
         delete activeTagFilters[tagId];
@@ -1603,7 +1711,12 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
     for (const tagId of Object.keys(hiddenTagFilters)) {
       const row = document.createElement('div');
       row.className = 'wgh-tag-row';
-      row.innerHTML = `<span>${allTags[tagId] || `TagID: ${tagId}`}</span><button type="button" class="wgh-tag-del">×</button>`;
+      row.innerHTML = `<span>${escapeHtml(allTags[tagId] || `TagID: ${tagId}`)}</span><button type="button" class="wgh-tag-move" title="Перенести в требуемые" style="background:#303d4e;color:#c6d4df;border:none;border-radius:3px;padding:2px 6px;cursor:pointer;font-size:11px;">←</button><button type="button" class="wgh-tag-del">×</button>`;
+      (row.querySelector('.wgh-tag-move') as HTMLButtonElement).onclick = () => {
+        delete hiddenTagFilters[tagId];
+        activeTagFilters[tagId] = 5;
+        renderTagFilters();
+      };
       (row.querySelector('.wgh-tag-del') as HTMLButtonElement).onclick = () => {
         delete hiddenTagFilters[tagId];
         renderTagFilters();
@@ -1655,13 +1768,38 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
         .forEach(([id, name]) => {
           const item = document.createElement('div');
           item.className = 'wgh-tag-res-item';
-          item.textContent = name;
-          item.onclick = () => {
+          item.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;';
+          const lbl = document.createElement('span');
+          lbl.textContent = name;
+          const btns = document.createElement('div');
+          btns.style.cssText = 'display:flex;gap:6px;flex-shrink:0;';
+
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.textContent = '+ Включить';
+          addBtn.style.cssText = 'background:#238636;border:none;color:#fff;padding:2px 8px;border-radius:3px;cursor:pointer;font-size:11px;';
+          addBtn.onclick = (e) => {
+            e.stopPropagation();
             activeTagFilters[id] = 5;
             renderTagFilters();
             searchInp.value = '';
             resCtn.innerHTML = '';
           };
+
+          const exclBtn = document.createElement('button');
+          exclBtn.type = 'button';
+          exclBtn.textContent = '− Исключить';
+          exclBtn.style.cssText = 'background:#a74343;border:none;color:#fff;padding:2px 8px;border-radius:3px;cursor:pointer;font-size:11px;';
+          exclBtn.onclick = (e) => {
+            e.stopPropagation();
+            hiddenTagFilters[id] = true;
+            renderTagFilters();
+            searchInp.value = '';
+            resCtn.innerHTML = '';
+          };
+
+          btns.append(addBtn, exclBtn);
+          item.append(lbl, btns);
           resCtn.appendChild(item);
         });
     });
@@ -1707,6 +1845,7 @@ export function initWishlistGiftHelperModule(cfg: StoreWebkitConfig): void {
       'flex-grow: 1; text-align: center; font-size: 13.5px; color: #aaa; min-height: 36px; display: flex; align-items: center; justify-content: center;';
 
     const filterToggleBtn = document.createElement('button');
+    filterToggleBtn.id = 'wghFilterToggleBtn';
     filterToggleBtn.type = 'button';
     filterToggleBtn.className = 'wghBtn';
     filterToggleBtn.title = 'Фильтры';

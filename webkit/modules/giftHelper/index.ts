@@ -554,8 +554,13 @@ export function initStoreGiftHelperModule(cfg: StoreWebkitConfig): void {
   };
 
   setTimeout(addGiftButton, 600);
+  let pghObsTimer: ReturnType<typeof setTimeout> | null = null;
   const obs = new MutationObserver(() => {
-    if (!document.querySelector('.pgh_button')) addGiftButton();
+    if (document.querySelector('.pgh_button') || pghObsTimer) return;
+    pghObsTimer = setTimeout(() => {
+      pghObsTimer = null;
+      if (!document.querySelector('.pgh_button')) addGiftButton();
+    }, 250);
   });
   if (document.body) obs.observe(document.body, { childList: true, subtree: true });
 }

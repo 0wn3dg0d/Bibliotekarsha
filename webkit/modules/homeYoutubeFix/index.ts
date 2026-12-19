@@ -119,7 +119,16 @@ export function initCommunityHomeYoutubeFixModule(cfg: StoreWebkitConfig): void 
 
   setTimeout(() => {
     fixYoutubeEmbeds();
-    const obs = new MutationObserver(() => fixYoutubeEmbeds());
+    const obs = (() => {
+    let ytObsTimer: ReturnType<typeof setTimeout> | null = null;
+    return new MutationObserver(() => {
+      if (ytObsTimer) return;
+      ytObsTimer = setTimeout(() => {
+        ytObsTimer = null;
+        fixYoutubeEmbeds();
+      }, 250);
+    });
+  })();
     if (document.body) obs.observe(document.body, { childList: true, subtree: true });
   }, 1500);
 }

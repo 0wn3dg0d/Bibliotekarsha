@@ -1,3 +1,4 @@
+import { unescapeHtml } from '../../shared/steamText';
 import { fetchViaBackend, getActiveSteamId64, idbGet, idbSet } from '../../shared/ipc';
 
 export interface CatalogGameData {
@@ -18,6 +19,8 @@ export interface CatalogGameData {
   has_demo: boolean;
   has_playtest: boolean;
 }
+
+const hasNonEmpty = (v: any): boolean => (Array.isArray(v) ? v.length > 0 : Boolean(v));
 
 export const ROW_SELECTOR = 'a.search_result_row[data-ds-appid]';
 const API_URL = 'https://api.steampowered.com/IStoreBrowseService/GetItems/v1';
@@ -86,6 +89,26 @@ export async function loadCatalogTags(): Promise<Record<string, string>> {
     allTagsCache = localTags;
     await idbSet(TAGS_CACHE_KEY, { data: localTags, timestamp: Date.now() });
     return allTagsCache;
+  }
+
+  const jsonRes = await fetchViaBackend('https://store.steampowered.com/tagdata/populartags/russian');
+  if (jsonRes.ok && jsonRes.body) {
+    try {
+      const arr = JSON.parse(jsonRes.body);
+      if (Array.isArray(arr)) {
+        const tags: Record<string, string> = {};
+        for (const entry of arr) {
+          const id = Number(entry?.tagid);
+          const name = String(entry?.name || '').trim();
+          if (!isNaN(id) && id > 0 && name) tags[String(id)] = name;
+        }
+        if (Object.keys(tags).length > 0) {
+          allTagsCache = tags;
+          await idbSet(TAGS_CACHE_KEY, { data: tags, timestamp: Date.now() });
+          return allTagsCache;
+        }
+      }
+    } catch {}
   }
 
   const res = await fetchViaBackend('https://store.steampowered.com/search/?l=russian');
@@ -198,26 +221,33 @@ async function fetchBatch(ids: number[]): Promise<void> {
 
       const gameData: CatalogGameData = {
         id: appId,
-        is_early_access: Boolean(item.is_early_access),
-        has_original_release_date: Boolean(item.release?.original_release_date || item.release?.original_steam_release_date),
+        is_early_access: Boolean(item.is_early_access || item.release?.is_early_access),
+        has_original_release_date: (() => {
+          const steamRelTs = Number(item.release?.steam_release_date || 0);
+          const origRelTs = Number(item.release?.original_release_date || 0);
+          const origSteamTs = Number(item.release?.original_steam_release_date || 0);
+          const fromEaTs = Number(item.release?.release_from_early_access_date || 0);
+          const origTs =
+            origRelTs > 0 && origSteamTs > 0 ? Math.min(origRelTs, origSteamTs) : origSteamTs || origRelTs;
+          return fromEaTs > 0 || (origTs > 0 && steamRelTs > 0 && steamRelTs - origTs >= 30 * 86400);
+        })(),
         review_count: reviews,
         percent_positive: rating,
-        short_description: item.basic_info?.short_description,
-        publishers: item.basic_info?.publishers?.map((p: any) => p.name).join(', '),
-        developers: item.basic_info?.developers?.map((d: any) => d.name).join(', '),
-        franchises: item.basic_info?.franchises?.map((f: any) => f.name).join(', '),
+        short_description: unescapeHtml(item.basic_info?.short_description || '') || undefined,
+        publishers: item.basic_info?.publishers?.map((p: any) => unescapeHtml(p.name)).filter(Boolean).join(', '),
+        developers: item.basic_info?.developers?.map((d: any) => unescapeHtml(d.name)).filter(Boolean).join(', '),
+        franchises: item.basic_info?.franchises?.map((f: any) => unescapeHtml(f.name)).filter(Boolean).join(', '),
         tagids: Array.isArray(item.tagids) ? item.tagids : [],
         language_support_russian: item.supported_languages?.find((l: any) => l.elanguage === 8),
         language_support_english: item.supported_languages?.find((l: any) => l.elanguage === 0),
         type: item.type,
         parent_appid: item.related_items?.parent_appid ? Number(item.related_items.parent_appid) : undefined,
-        has_demo: Boolean(
-          item.related_items?.demo_appid ||
-            item.related_items?.demos ||
-            item.related_items?.standalone_demos ||
-            item.related_items?.standalone_demo_appid
-        ),
-        has_playtest: Boolean(item.related_items?.playtests),
+        has_demo:
+          hasNonEmpty(item.related_items?.demo_appid) ||
+          hasNonEmpty(item.related_items?.demos) ||
+          hasNonEmpty(item.related_items?.standalone_demos) ||
+          hasNonEmpty(item.related_items?.standalone_demo_appid),
+        has_playtest: hasNonEmpty(item.related_items?.playtests),
       };
 
       catalogGameCache.set(appIdStr, gameData);

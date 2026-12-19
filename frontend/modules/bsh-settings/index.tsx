@@ -3,7 +3,7 @@ import { BshSettingsModal } from '../../components/BshSettingsModal';
 import { BibliotekarshaModule } from '../../core/types';
 import { ReactRoot, mountReact } from '../../lib/steam';
 import { syncIncognitoToPluginConfig } from '../../stores/incognito';
-import { observeThrottled } from '../../utils/dom';
+import { findTitleBarControls, observeThrottled } from '../../utils/dom';
 import { NativePopupHandle, openSteamNativePopup } from '../../utils/popup';
 
 function BshTitleBarButton() {
@@ -100,7 +100,7 @@ function initBshSettingsModule(doc: Document): () => void {
   let mountedRoot: ReactRoot | null = null;
 
   const mount = () => {
-    const titleBar = doc.querySelector('.TitleBarControls');
+    const titleBar = findTitleBarControls(doc);
     if (!titleBar) return;
     if (titleBar.querySelector(`[${HOST_ATTR}]`)) return;
 

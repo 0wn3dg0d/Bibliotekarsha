@@ -4,7 +4,7 @@ const fetchUrl = ffi('fetch_url');
 
 const EAORDATE_URL =
   'https://gist.githubusercontent.com/0wn3dg0d/58a8e35f3d34014ea749a22d02f7e203/raw/eaordate.json';
-const EA_DB_NAME = 'BibliotekarshaLibraryEaDB_v2';
+const EA_DB_NAME = 'BibliotekarshaLibraryEaDB_v3';
 const EA_STORE_NAME = 'kv';
 const EA_CACHE_KEY = 'eaordate_list_v1';
 const CACHE_DURATION = 180 * 24 * 60 * 60 * 1000;
@@ -208,7 +208,7 @@ export function getLibraryEarlyAccessInfo(appId: number): Promise<LibraryEarlyAc
           const input = JSON.stringify({
             ids: [{ appid: appId }],
             context: { language: 'russian', country_code: 'US', steam_realm: 1 },
-            data_request: { include_basic_info: true, include_release: true, include_tag_count: 5 },
+            data_request: { include_basic_info: true, include_release: true },
           });
           const apiUrl = `https://api.steampowered.com/IStoreBrowseService/GetItems/v1?input_json=${encodeURIComponent(
             input
@@ -227,18 +227,16 @@ export function getLibraryEarlyAccessInfo(appId: number): Promise<LibraryEarlyAc
           const itemJson = JSON.parse(parsedResp.body);
           const item = itemJson?.response?.store_items?.[0];
 
-          const isEarlyAccessNow =
-            Boolean(item?.is_early_access) ||
-            (Array.isArray(item?.categories?.supported_player_categoryids) &&
-              item.categories.supported_player_categoryids.includes(20)) ||
-            (Array.isArray(item?.tagids) && item.tagids.includes(493));
-
           const rel = item?.release || {};
+          const isEarlyAccessNow = Boolean(item?.is_early_access || rel.is_early_access);
           const fullUnix = Number(rel.steam_release_date || 0);
+          const origSteamUnix = Number(rel.original_steam_release_date || 0);
+          const fromEaUnix = Number(rel.release_from_early_access_date || 0);
 
           if (isEarlyAccessNow) {
-            if (fullUnix > 0) {
-              const duration = calculateDuration(new Date(fullUnix * 1000), new Date());
+            const startUnix = origSteamUnix > 0 ? origSteamUnix : fullUnix;
+            if (startUnix > 0) {
+              const duration = calculateDuration(new Date(startUnix * 1000), new Date());
               return saveAndReturn({
                 hasEarlyAccess: true,
                 isReleased: false,
@@ -250,6 +248,19 @@ export function getLibraryEarlyAccessInfo(appId: number): Promise<LibraryEarlyAc
               isReleased: false,
               message: 'Игра находится в раннем доступе',
             });
+          }
+
+          if (origSteamUnix > 0 && (fromEaUnix > 0 || (fullUnix > 0 && fullUnix - origSteamUnix >= 30 * 86400))) {
+            const startDate = new Date(origSteamUnix * 1000);
+            const endUnix = fromEaUnix > 0 ? fromEaUnix : fullUnix;
+            const endDate = endUnix > 0 ? new Date(endUnix * 1000) : new Date();
+            if (startDate < endDate) {
+              return saveAndReturn({
+                hasEarlyAccess: true,
+                isReleased: true,
+                message: `Вышла спустя ${calculateDuration(startDate, endDate)} раннего доступа`,
+              });
+            }
           }
 
           const ordateEntry = ordateList.find((x) => Number(x.appid) === appId);
@@ -280,6 +291,14 @@ export function getLibraryEarlyAccessInfo(appId: number): Promise<LibraryEarlyAc
                 message: `Вышла спустя ${calculateDuration(storeDates.earlyDate, endDate)} раннего доступа`,
               });
             }
+            return saveAndReturn({
+              hasEarlyAccess: true,
+              isReleased: true,
+              message: 'Вышла из раннего доступа (срок неизвестен)',
+            });
+          }
+
+          if (fromEaUnix > 0) {
             return saveAndReturn({
               hasEarlyAccess: true,
               isReleased: true,

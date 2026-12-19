@@ -9,7 +9,7 @@ import {
   runWatcherUpdate,
   subscribeWatcher,
 } from '../../stores/watcher';
-import { observeThrottled } from '../../utils/dom';
+import { findTitleBarControls, observeThrottled } from '../../utils/dom';
 import { NativePopupHandle, openSteamNativePopup } from '../../utils/popup';
 
 function formatFreshness(lastTs: number, prefix: string): { text: string; bg: string; color: string; title: string } {
@@ -193,7 +193,7 @@ function initWatcherModule(doc: Document): () => void {
   let mountedRoot: ReactRoot | null = null;
 
   const mount = () => {
-    const titleBar = doc.querySelector('.TitleBarControls');
+    const titleBar = findTitleBarControls(doc);
     if (!titleBar) return;
     if (titleBar.querySelector(`[${HOST_ATTR}]`)) return;
 

@@ -26,24 +26,47 @@ export async function ensureTagsLoaded() {
   }
 
   loadingPromise = (async () => {
+    const obj: any = {};
     try {
-      const res = await fetch('https://store.steampowered.com/search/?l=russian');
-      if (!res.ok) return;
-      const html = await res.text();
-      const doc = new DOMParser().parseFromString(html, 'text/html');
-      const obj: any = {};
-      doc.querySelectorAll('[data-param="tags"][data-value][data-loc]').forEach((el) => {
-        const id = el.getAttribute('data-value');
-        const name = el.getAttribute('data-loc');
-        if (id && name) {
-          obj[id] = name;
-          tagsMap.set(Number(id), name);
+      const res = await fetch('https://store.steampowered.com/tagdata/populartags/russian');
+      if (res.ok) {
+        const arr = await res.json();
+        if (Array.isArray(arr)) {
+          for (const entry of arr) {
+            const id = Number(entry?.tagid);
+            const name = String(entry?.name || '').trim();
+            if (!isNaN(id) && id > 0 && name) {
+              obj[String(id)] = name;
+              tagsMap.set(id, name);
+            }
+          }
         }
-      });
-      if (tagsMap.size > 0) {
-        localStorage.setItem(TAGS_STORAGE_KEY, JSON.stringify({ timestamp: Date.now(), data: obj }));
       }
     } catch {}
+
+    if (tagsMap.size === 0) {
+      try {
+        const res = await fetch('https://store.steampowered.com/search/?l=russian');
+        if (res.ok) {
+          const html = await res.text();
+          const doc = new DOMParser().parseFromString(html, 'text/html');
+          doc.querySelectorAll('[data-param="tags"][data-value][data-loc]').forEach((el) => {
+            const id = el.getAttribute('data-value');
+            const name = el.getAttribute('data-loc');
+            if (id && name) {
+              obj[id] = name;
+              tagsMap.set(Number(id), name);
+            }
+          });
+        }
+      } catch {}
+    }
+
+    if (tagsMap.size > 0) {
+      try {
+        localStorage.setItem(TAGS_STORAGE_KEY, JSON.stringify({ timestamp: Date.now(), data: obj }));
+      } catch {}
+    }
   })();
 
   await loadingPromise;

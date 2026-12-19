@@ -1,121 +1,26 @@
 import { useEffect, useState } from 'react';
 import { registerNfoSection } from '../../core/nfo-registry';
 import { BibliotekarshaModule } from '../../core/types';
-import { getGameNames, smartFetch } from '../../services/net';
+import { getGameNames } from '../../services/net';
+import {
+  ZogGameDetails,
+  ZogMatch,
+  fetchZogLocalizations,
+  searchGamesOnZog,
+} from '../../services/zogService';
 
-const alphabetMap: Record<string, number> = {
-  a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10,
-  k: 11, l: 12, m: 13, n: 14, o: 15, p: 16, q: 17, r: 18, s: 19,
-  t: 20, u: 21, v: 22, w: 23, x: 24, y: 25, z: 26, '#': 0,
-};
-
-const russianAlphabetMap: Record<string, number> = {
-  а: 1, б: 2, в: 3, г: 4, д: 5, е: 6, ё: 6, ж: 7, з: 8, и: 9,
-  й: 9, к: 10, л: 11, м: 12, н: 13, о: 14, п: 15, р: 16, с: 17,
-  т: 18, у: 19, ф: 20, х: 21, ц: 22, ч: 23, ш: 24, щ: 25, э: 26,
-  ю: 27, я: 28,
-};
-
-const zogSessionCache = new Map<number, any>();
-
-function levenshtein(s1: string, s2: string): number {
-  const costs: number[] = [];
-  for (let i = 0; i <= s1.length; i++) {
-    let lastValue = i;
-    for (let j = 0; j <= s2.length; j++) {
-      if (i === 0) costs[j] = j;
-      else if (j > 0) {
-        let newValue = costs[j - 1];
-        if (s1.charAt(i - 1) !== s2.charAt(j - 1)) newValue = Math.min(newValue, lastValue, costs[j]) + 1;
-        costs[j - 1] = lastValue;
-        lastValue = newValue;
-      }
-    }
-    if (i > 0) costs[s2.length] = lastValue;
-  }
-  return costs[s2.length];
+interface ZogSessionEntry {
+  matches?: ZogMatch[];
+  selectedLocs?: ZogGameDetails | null;
+  error?: string | null;
 }
 
-function similarity(str1: string, str2: string): number {
-  let longer = str1;
-  let shorter = str2;
-  if (str1.length < str2.length) {
-    longer = str2;
-    shorter = str1;
-  }
-  if (longer.length === 0) return 100;
-  return Math.round(((longer.length - levenshtein(longer, shorter)) / longer.length) * 100);
-}
-
-function cleanStr(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-zа-яё0-9 _'\-!]/gi, '')
-    .toLowerCase()
-    .trim();
-}
-
-async function findGamesOnZog(gameName: string) {
-  const isRussian = /[а-яё]/i.test(gameName);
-  const activeMap = isRussian ? russianAlphabetMap : alphabetMap;
-  const articles = ['the', 'a', 'an'];
-  const words = gameName.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const searchLetters = new Set<string>();
-
-  if (!isRussian && articles.includes(words[0]) && words.length > 1) {
-    searchLetters.add(words[0][0]);
-    if (activeMap[words[1][0]] !== undefined) searchLetters.add(words[1][0]);
-  } else {
-    const firstChar = gameName.trim().toLowerCase().charAt(0);
-    searchLetters.add(Object.prototype.hasOwnProperty.call(activeMap, firstChar) ? firstChar : '#');
-  }
-
-  const allGames: Array<{ title: string; path: string }> = [];
-  const uniquePaths = new Set<string>();
-  let anyFetched = false;
-
-  for (const letter of searchLetters) {
-    const isNonAlpha = letter === '#';
-    const pageNum = activeMap[letter];
-    if (pageNum === undefined) continue;
-    const baseUrl = isNonAlpha
-      ? 'https://www.zoneofgames.ru/games/eng/'
-      : isRussian
-      ? 'https://www.zoneofgames.ru/games/rus/'
-      : 'https://www.zoneofgames.ru/games/eng/';
-    const url = `${baseUrl}${pageNum}/`;
-
-    const res = await smartFetch(url, { headers: { Referer: 'https://www.zoneofgames.ru/' } });
-    if (!res.ok || !res.text) continue;
-    anyFetched = true;
-    const doc = new DOMParser().parseFromString(res.text, 'text/html');
-    doc.querySelectorAll('td.gameinfoblock a').forEach((link) => {
-      const path = link.getAttribute('href');
-      if (path && !uniquePaths.has(path)) {
-        const rawTitle = (link.textContent || '').trim();
-        const articleMatch = rawTitle.match(/,\s+(The|An|A)$/i);
-        const title = articleMatch ? `${articleMatch[1]} ${rawTitle.replace(articleMatch[0], '').trim()}` : rawTitle;
-        allGames.push({ title, path });
-        uniquePaths.add(path);
-      }
-    });
-  }
-
-  if (!anyFetched && searchLetters.size > 0) {
-    throw new Error('ZOG network error');
-  }
-  return allGames;
-}
+const zogSessionCache = new Map<number, ZogSessionEntry>();
 
 function ZogSectionView({ appId }: { appId: number }) {
   const [status, setStatus] = useState<string>('Поиск в базе Zone of Games...');
-  const [matches, setMatches] = useState<any[]>([]);
-  const [selectedLocs, setSelectedLocs] = useState<{
-    title: string;
-    url: string;
-    localizations: Array<{ name: string; size: string; link: string }>;
-  } | null>(null);
+  const [matches, setMatches] = useState<ZogMatch[]>([]);
+  const [selectedLocs, setSelectedLocs] = useState<ZogGameDetails | null>(null);
   const [loadingLocs, setLoadingLocs] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
@@ -125,30 +30,10 @@ function ZogSectionView({ appId }: { appId: number }) {
     setRetryTick((n) => n + 1);
   };
 
-  const loadLocalizations = async (gamePath: string, allRanked: any[]) => {
+  const loadLocalizations = async (gamePath: string, allRanked: ZogMatch[]) => {
     setLoadingLocs(true);
-    const fullUrl = `https://www.zoneofgames.ru${gamePath}`;
     try {
-      const res = await smartFetch(fullUrl, { headers: { Referer: 'https://www.zoneofgames.ru/' } });
-      if (!res.ok || !res.text) throw new Error('Failed');
-      const doc = new DOMParser().parseFromString(res.text, 'text/html');
-      const localizations: Array<{ name: string; size: string; link: string }> = [];
-      const translationLabel = Array.from(doc.querySelectorAll('b')).find((b) => b.textContent?.trim() === 'Переводы:');
-      if (translationLabel) {
-        const table = translationLabel.closest('table');
-        table?.querySelectorAll('tr').forEach((row) => {
-          const linkEl = row.querySelector('a');
-          if (linkEl?.getAttribute('href')) {
-            localizations.push({
-              name: (linkEl.textContent || '').trim(),
-              size: (row.querySelector('td:last-child')?.textContent || '').trim(),
-              link: `https://www.zoneofgames.ru${linkEl.getAttribute('href')}`,
-            });
-          }
-        });
-      }
-      const gameTitle = doc.querySelector('td.blockstyle > b > font')?.textContent?.trim() || 'Страница игры на ZOG';
-      const result = { title: gameTitle, url: fullUrl, localizations };
+      const result = await fetchZogLocalizations(gamePath);
       setSelectedLocs(result);
       zogSessionCache.set(appId, { matches: allRanked, selectedLocs: result });
     } catch {
@@ -162,8 +47,8 @@ function ZogSectionView({ appId }: { appId: number }) {
     let cancelled = false;
 
     const run = async () => {
-      if (zogSessionCache.has(appId)) {
-        const cached = zogSessionCache.get(appId);
+      if (retryTick === 0 && zogSessionCache.has(appId)) {
+        const cached = zogSessionCache.get(appId)!;
         setMatches(cached.matches || []);
         setSelectedLocs(cached.selectedLocs || null);
         setError(cached.error || null);
@@ -180,26 +65,8 @@ function ZogSectionView({ appId }: { appId: number }) {
       if (!cancelled) setStatus(`Поиск «${searchName}» на ZOG...`);
 
       try {
-        const rawGames = await findGamesOnZog(searchName);
+        const ranked = await searchGamesOnZog(searchName, retryTick > 0);
         if (cancelled) return;
-
-        const cleanTarget = cleanStr(searchName);
-        const ranked = rawGames
-          .map((item) => {
-            const cleanItem = cleanStr(item.title);
-            return {
-              ...item,
-              percentage: similarity(cleanTarget, cleanItem),
-              startsWith: cleanItem.startsWith(cleanTarget),
-            };
-          })
-          .filter((item) => item.percentage > 45 || item.startsWith)
-          .sort((a, b) => {
-            if (a.startsWith && !b.startsWith) return -1;
-            if (!a.startsWith && b.startsWith) return 1;
-            return b.percentage - a.percentage;
-          })
-          .slice(0, 15);
 
         if (ranked.length === 0) {
           const msg = 'Игра не найдена в базе Zone of Games.';
@@ -211,9 +78,9 @@ function ZogSectionView({ appId }: { appId: number }) {
         setMatches(ranked);
         zogSessionCache.set(appId, { matches: ranked, selectedLocs: null });
 
-        const exact = ranked.find((r) => r.percentage === 100);
-        if (exact) {
-          await loadLocalizations(exact.path, ranked);
+        const top = ranked[0];
+        if (ranked.length === 1 || top.percentage >= 94) {
+          await loadLocalizations(top.path, ranked);
         }
       } catch {
         if (!cancelled) {
@@ -251,19 +118,30 @@ function ZogSectionView({ appId }: { appId: number }) {
             href={selectedLocs.url}
             target="_blank"
             rel="noreferrer"
-            className="bib-nfo-link" style={{ fontWeight: 700, fontSize: '14px' }}
+            className="bib-nfo-link"
+            style={{ fontWeight: 700, fontSize: '14px' }}
           >
             {selectedLocs.title} ↗
           </a>
-          {matches.length > 1 && (
+          <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+            {matches.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setSelectedLocs(null)}
+                className="bib-nfo-pill-btn"
+              >
+                Другие совпадения
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setSelectedLocs(null)}
+              onClick={handleRefresh}
               className="bib-nfo-pill-btn"
+              title="Обновить каталог ZoG без кэша"
             >
-              Другие совпадения
+              ⟳
             </button>
-          )}
+          </div>
         </div>
 
         {selectedLocs.localizations.length === 0 ? (
@@ -293,14 +171,25 @@ function ZogSectionView({ appId }: { appId: number }) {
   if (matches.length > 0) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-        <div style={{ color: '#a3d5f7', fontSize: '12px', marginBottom: '4px' }}>
-          Возможные совпадения ({matches.length}):
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+          <span style={{ color: '#a3d5f7', fontSize: '12px' }}>
+            Возможные совпадения ({matches.length}):
+          </span>
+          <button
+            type="button"
+            onClick={handleRefresh}
+            className="bib-nfo-pill-btn"
+            title="Обновить каталог ZoG без кэша"
+          >
+            ⟳
+          </button>
         </div>
         {matches.map((m) => (
           <div
             key={m.path}
             onClick={() => loadLocalizations(m.path, matches)}
-            className="bib-nfo-item-row" style={{ cursor: 'pointer' }}
+            className="bib-nfo-item-row"
+            style={{ cursor: 'pointer' }}
           >
             <span style={{ color: '#e2e8f0' }}>{m.title}</span>
             <span

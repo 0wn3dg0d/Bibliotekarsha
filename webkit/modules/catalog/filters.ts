@@ -6,6 +6,10 @@ import {
   onCatalogRowHydrated,
 } from './store';
 
+function escapeHtml(s: string): string {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 export function attachCollapseToggle(block: HTMLElement): void {
   const header = block.querySelector('.block_header');
   if (!header) return;
@@ -193,7 +197,7 @@ export function initCatalogFilters(): void {
       row.draggable = true;
       row.dataset.tagid = tagId;
       row.innerHTML = `
-        <span>${tagName}</span>
+        <span>${escapeHtml(tagName)}</span>
         <input type="number" class="tag-position-input" value="${pos}" min="1" max="20" data-tagid="${tagId}">
         <button type="button" class="btn-remove-tag" data-tagid="${tagId}">X</button>
       `;
@@ -208,7 +212,7 @@ export function initCatalogFilters(): void {
       row.draggable = true;
       row.dataset.tagid = tagId;
       row.innerHTML = `
-        <span>${tagName}</span>
+        <span>${escapeHtml(tagName)}</span>
         <button type="button" class="btn-remove-tag" data-tagid="${tagId}">X</button>
       `;
       hiddenCtn.appendChild(row);

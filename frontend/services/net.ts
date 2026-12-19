@@ -1,3 +1,4 @@
+import { unescapeHtml } from '../utils/steamText';
 import { ffi } from 'millennium';
 
 const backendFetch = ffi<[options_json: string], string>('fetch_url');
@@ -70,7 +71,7 @@ export async function getGameNames(appId: number): Promise<{ englishName: string
     const res = await fetch(url);
     if (res.ok) {
       const json = await res.json();
-      englishName = json?.response?.store_items?.[0]?.name || '';
+      englishName = unescapeHtml(json?.response?.store_items?.[0]?.name || '');
     }
   } catch {}
 

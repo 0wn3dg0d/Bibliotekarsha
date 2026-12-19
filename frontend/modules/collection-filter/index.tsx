@@ -2,14 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { afterPatch, findModule, findModuleExport, replacePatch, type Patch } from 'millennium';
 import { formatLocDetail } from '../../config/tiers';
 import { BibliotekarshaModule } from '../../core/types';
-import { getLibraryPath, isSteamApp } from '../../lib/steam';
+import { getCollectionByIdSafe, getLibraryPath, isSteamApp } from '../../lib/steam';
 import {
   isScopeFilterActive,
   matchesGameMeta,
   resetScopeFilters,
   subscribeFilters,
 } from '../../stores/filters';
-import { cachedMeta, onMetaUpdate, requestManyMeta } from '../../stores/localization';
+import { cachedMeta, onMetaBatchUpdate, requestManyMeta } from '../../stores/localization';
 import { SmartFilterModal } from '../../components/SmartFilterModal';
 
 function getCurrentCollectionScope(): { scope: string; title: string } {
@@ -17,7 +17,14 @@ function getCurrentCollectionScope(): { scope: string; title: string } {
   const match = path.match(/\/library\/collection\/([^/?#]+)/);
   if (match) {
     const id = decodeURIComponent(match[1]);
-    return { scope: `collection:${id}`, title: `Коллекция` };
+    const col: any = getCollectionByIdSafe(id);
+    const colName =
+      col?.displayName ||
+      col?.m_strName ||
+      col?.strName ||
+      col?.name ||
+      (id === 'favorite' ? 'Избранное' : 'Коллекция');
+    return { scope: `collection:${id}`, title: String(colName) };
   }
   return { scope: 'collection:current', title: 'Текущая коллекция' };
 }
@@ -38,7 +45,7 @@ function CollectionFilterButton({ appIds }: { appIds: number[] }) {
     const unsubF = subscribeFilters((changedScope) => {
       if (changedScope === scope || changedScope === 'collection:*') rerender();
     });
-    const unsubM = onMetaUpdate(() => {
+    const unsubM = onMetaBatchUpdate(() => {
       if (modalOpen || isScopeFilterActive(scope)) rerender();
     });
     return () => {
@@ -394,7 +401,7 @@ function initCollectionFilter(): () => void {
     }
   });
 
-  const unsubMeta = onMetaUpdate(() => {
+  const unsubMeta = onMetaBatchUpdate(() => {
     const { scope } = getCurrentCollectionScope();
     if (!isScopeFilterActive(scope) || throttleTimer) return;
     throttleTimer = setTimeout(() => {

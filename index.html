@@ -330,7 +330,7 @@
             </h1>
             <div class="intro-lead">
                 <p style="margin: 0 0 0.75rem 0;">
-                    <strong>Bibliotekarsha</strong> — комплексный модульный плагин для клиента Steam на базе <strong>Millennium 3.6.3+</strong>, который объединяет инструменты для <strong>Библиотеки</strong>, <strong>Магазина</strong>, <strong>Каталога поиска</strong>, <strong>Списка желаемого</strong>, <strong>Ленты активности</strong> и <strong>Новостного центра</strong>.
+                    <strong>Bibliotekarsha</strong> — комплексный модульный плагин для клиента Steam на базе <strong>Millennium 3.6.3+</strong>, который объединяет инструменты для <strong>Библиотеки</strong>, <strong>Магазина</strong>, <strong>Каталога поиска</strong>, <strong>Корзины</strong>, <strong>Списка желаемого</strong>, <strong>Ленты активности</strong> и <strong>Новостного центра</strong>.
                 </p>
                 <p style="margin: 0;">
                     Все модули гибко настраиваются через кнопку <strong>⚙ BSH</strong> в шапке клиента Steam (со встроенным поиском, подробной справкой со скриншотами и единым резервным копированием всех баз). Нажмите на любой скриншот ниже, чтобы открыть его во весь экран.
@@ -348,7 +348,7 @@
                 <a href="#sec-gamepage">🎮 Страница игры</a>
                 <a href="#sec-catalog">🔎 Каталог поиска</a>
                 <a href="#sec-community">📰 Лента активности</a>
-                <a href="#sec-wishlist-news">🎁 Желаемое и Новости</a>
+                <a href="#sec-wishlist-news">🛒 Корзина, Желаемое и Новости</a>
                 <a href="#sec-account">🧹 Аккаунт</a>
                 <a href="#sec-incognito">🕵️ Режим «Инкогнито»</a>
                 <a href="#sec-settings">⚙ Настройки и Бэкап</a>
@@ -718,12 +718,52 @@
         <!-- ==================== 5. ЖЕЛАЕМОЕ И НОВОСТИ ==================== -->
         <div class="section-divider" id="sec-wishlist-news">
             <hr class="divider-line">
-            <h2 class="divider-title">🎁 Желаемое и Новости</h2>
-            <p class="divider-sub">Анализатор цен и помощник подарков в Списке желаемого + фильтр скрытия новостей в Новостном центре.</p>
+            <h2 class="divider-title">🛒 Корзина, Желаемое и Новости</h2>
+            <p class="divider-sub">Умная корзина (оптимизатор наборов и желаемого), анализатор цен/подарков в Желаемом и фильтр Новостного центра.</p>
             <hr class="divider-line">
         </div>
 
         <main class="space-y-4">
+            <details>
+                <summary>Умная корзина — оптимизатор покупок и желаемого (<code>/cart/</code>)</summary>
+                <div class="details-content">
+                    <p>Добавляет кнопку <strong>«🧠 Умная корзина — найти выгоднее»</strong> под кнопкой оплаты на странице корзины Steam. Работает с учётом вашей библиотеки, точных персональных цен наборов <em>«Соберите полную коллекцию»</em> и ограничений <em>«Только всё вместе»</em>:</p>
+                    <ul>
+                        <li><strong>Текущая корзина:</strong> разворачивает товары «Для моего аккаунта» (подарки не трогает), решает точную задачу покрытия (Set Cover) и проверяет <strong>2-шаговое «Домино»</strong> — когда покупка одного набора сначала удешевляет второй.</li>
+                        <li><strong>➕ Добрать к корзине:</strong> находит наборы, объединяющие игры из вашей корзины с играми из списка желаемого. Сравнивает строго против истинных соло-минимумов и выносит честный вердикт: выгоднее общий набор, покупка вразбивку или «Домино» в 2 транзакции.</li>
+                        <li><strong>Оптимизатор желаемого:</strong> строит граф связности вашего вишлиста (с фильтром «Только со скидкой», «Без лишних игр» и живым поиском) и предлагает три режима:
+                            <ul>
+                                <li><strong>Кластеры (Вместе vs Вразбивку):</strong> находит связки игр, которые выгоднее купить общим набором, разбить на отдельные наборы или взять в 2 захода.</li>
+                                <li><strong>Соло-минимумы:</strong> одиночные игры из желаемого, которые дешевле забрать через набор.</li>
+                                <li><strong>Режим «Скрудж» (бюджет):</strong> рюкзак-оптимизатор, собирающий максимум экономии или максимум игр из желаемого в заданный бюджет с быстрыми пресетами и пакетным добавлением в корзину.</li>
+                            </ul>
+                        </li>
+                    </ul>
+                    <div class="shots-grid">
+                        <figure class="shot-card">
+                            <img src="assets/screenshots/smart-cart-current.jpg" alt="Умная корзина — оптимизация текущей корзины" class="feature-img" loading="lazy">
+                            <figcaption class="img-caption">Оптимизация текущей корзины</figcaption>
+                        </figure>
+                        <figure class="shot-card">
+                            <img src="assets/screenshots/smart-cart-upsell.jpg" alt="Умная корзина — синергии «Добрать к корзине»" class="feature-img" loading="lazy">
+                            <figcaption class="img-caption">Вкладка «Добрать к корзине» (синергии с желаемым)</figcaption>
+                        </figure>
+                        <figure class="shot-card">
+                            <img src="assets/screenshots/smart-cart-clusters.jpg" alt="Умная корзина — кластеры и 2-шаговое Домино" class="feature-img" loading="lazy">
+                            <figcaption class="img-caption">Кластеры желаемого и 2-шаговое «Домино»</figcaption>
+                        </figure>
+                        <figure class="shot-card">
+                            <img src="assets/screenshots/smart-cart-solo.jpg" alt="Умная корзина — соло-минимумы по желаемому" class="feature-img" loading="lazy">
+                            <figcaption class="img-caption">Соло-минимумы (выгодные одиночные наборы)</figcaption>
+                        </figure>
+                        <figure class="shot-card">
+                            <img src="assets/screenshots/smart-cart-scrooge.jpg" alt="Умная корзина — режим «Скрудж» под бюджет" class="feature-img" loading="lazy">
+                            <figcaption class="img-caption">Режим «Скрудж» — подбор игр в заданный бюджет</figcaption>
+                        </figure>
+                    </div>
+                </div>
+            </details>
+
             <details>
                 <summary>Анализатор и помощник подарков в Списке желаемого (<code>/wishlist/</code>)</summary>
                 <div class="details-content">

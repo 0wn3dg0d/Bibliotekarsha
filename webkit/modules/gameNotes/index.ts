@@ -739,8 +739,13 @@ export function initStoreGameNotesModule(cfg: StoreWebkitConfig): void {
   };
 
   setTimeout(() => injectButton(), 800);
+  let ugnObsTimer: ReturnType<typeof setTimeout> | null = null;
   const obs = new MutationObserver(() => {
-    if (!document.querySelector('.ugn_button')) injectButton();
+    if (document.querySelector('.ugn_button') || ugnObsTimer) return;
+    ugnObsTimer = setTimeout(() => {
+      ugnObsTimer = null;
+      if (!document.querySelector('.ugn_button')) injectButton();
+    }, 250);
   });
   if (document.body) obs.observe(document.body, { childList: true, subtree: true });
 }

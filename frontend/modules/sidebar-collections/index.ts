@@ -1,11 +1,12 @@
 import { getReactInstance } from 'millennium';
 import { BibliotekarshaModule } from '../../core/types';
-import { getCollectionByIdSafe, isRatable } from '../../lib/steam';
+import { classModuleFinder, getCollectionByIdSafe, isRatable } from '../../lib/steam';
 import { isScopeFilterActive, matchesGameMeta, subscribeFilters } from '../../stores/filters';
-import { cachedMeta, onMetaUpdate, requestManyMeta } from '../../stores/localization';
+import { cachedMeta, onMetaBatchUpdate, requestManyMeta } from '../../stores/localization';
 import { observeThrottled } from '../../utils/dom';
 
 const BADGE_CLASS = 'bibliotekarsha-col-badge';
+const sectionHeaderClasses = classModuleFinder('SectionHeaderContent', 'SectionName', 'SectionCount');
 
 function getCollectionInfoFromFiber(el: Element): { id: string; totalCount?: number } | null {
   let fiber: any;
@@ -27,11 +28,21 @@ function getCollectionInfoFromFiber(el: Element): { id: string; totalCount?: num
 
 function initSidebarCollections(doc: Document): () => void {
   const updateAllBadges = () => {
-    const headers = doc.querySelectorAll<HTMLElement>('[class*="SectionHeaderContent"]');
+    const cls = sectionHeaderClasses();
+    const headerSel = cls?.SectionHeaderContent
+      ? `.${cls.SectionHeaderContent}, [class*="SectionHeaderContent"]`
+      : '[class*="SectionHeaderContent"]';
+    const nameSel = cls?.SectionName
+      ? `.${cls.SectionName}, [class*="SectionName"]`
+      : '[class*="SectionName"]';
+    const countSel = cls?.SectionCount
+      ? `.${cls.SectionCount}, [class*="SectionCount"]`
+      : '[class*="SectionCount"]';
+    const headers = doc.querySelectorAll<HTMLElement>(headerSel);
 
     headers.forEach((headerEl) => {
-      const nameEl = headerEl.querySelector<HTMLElement>('[class*="SectionName"]');
-      const countEl = headerEl.querySelector<HTMLElement>('[class*="SectionCount"]');
+      const nameEl = headerEl.querySelector<HTMLElement>(nameSel);
+      const countEl = headerEl.querySelector<HTMLElement>(countSel);
       if (!nameEl || !countEl) return;
 
       const info = getCollectionInfoFromFiber(nameEl);
@@ -107,7 +118,7 @@ function initSidebarCollections(doc: Document): () => void {
     }
   });
 
-  const stopMeta = onMetaUpdate(() => {
+  const stopMeta = onMetaBatchUpdate(() => {
     updateAllBadges();
   });
 

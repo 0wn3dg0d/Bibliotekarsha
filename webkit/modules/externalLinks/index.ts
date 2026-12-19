@@ -1,3 +1,4 @@
+import { unescapeHtml } from '../../shared/steamText';
 import { StoreWebkitConfig, fetchViaBackend } from '../../shared/ipc';
 
 const COPY_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="#FFFFFF" viewBox="0 0 16 16" opacity="0.9"><path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A1.5 1.5 0 0 1 9.5 2.5h-3A1.5 1.5 0 0 1 5 1.5v-1H4a.5.5 0 0 0-.5.5V14a.5.5 0 0 0 .5.5h10a.5.5 0 0 0 .5-.5V3.5a.5.5 0 0 0-.5-.5H6.5v1A.5.5 0 0 1 6 2h4a.5.5 0 0 1 0 1H6a.5.5 0 0 1-.5-.5V1.5H4z"/><path d="M5 1.5v-1H6a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 .5.5v1A1.5 1.5 0 0 1 9.5 2.5h-3A1.5 1.5 0 0 1 5 1.5z"/></svg>`;
@@ -91,7 +92,7 @@ export function initStoreExternalLinksModule(cfg: StoreWebkitConfig): void {
         if (res.ok && res.body) {
           try {
             const data = JSON.parse(res.body);
-            const gameName = data?.response?.store_items?.[0]?.name;
+            const gameName = unescapeHtml(data?.response?.store_items?.[0]?.name || '').trim();
             if (gameName && (await copyTextSafe(String(gameName)))) {
               img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(CHECK_SVG)}`;
               setTimeout(() => {

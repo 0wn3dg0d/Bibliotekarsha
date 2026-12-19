@@ -1,3 +1,4 @@
+import { resolveSteamAssetUrl, unescapeHtml } from '../utils/steamText';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ffi } from 'millennium';
 import { TIER_INFO, formatLocDetail } from '../config/tiers';
@@ -12,7 +13,7 @@ import {
 } from '../lib/steam';
 import { GLOBAL_SCOPE } from '../modules/library-filter/filter-patch';
 import { isScopeFilterActive, matchesGameMeta } from '../stores/filters';
-import { cachedMeta, onMetaUpdate, requestAllLibraryMeta } from '../stores/localization';
+import { cachedMeta, onMetaBatchUpdate, requestAllLibraryMeta } from '../stores/localization';
 import { ensureTagsLoaded, getTagName } from '../stores/tags';
 
 const fetchUrl = ffi('fetch_url');
@@ -288,15 +289,13 @@ async function fetchExtraDetails(appId: number): Promise<ExtraGameDetails | null
     if (!item) return null;
 
     const relTs = item.release?.original_release_date || item.release?.steam_release_date;
-    const headerUrl = item.assets?.header
-      ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appId}/${item.assets.header}`
-      : undefined;
+    const headerUrl = resolveSteamAssetUrl(item.assets, 'apps', appId, 'header') || undefined;
 
     const details: ExtraGameDetails = {
-      description: String(item.basic_info?.short_description || '').replace(/\r?\n/g, ' ').trim(),
+      description: unescapeHtml(item.basic_info?.short_description || '').replace(/\r?\n/g, ' ').trim(),
       releaseDate: formatDateFromUnix(relTs),
-      publishers: (item.basic_info?.publishers || []).map((p: any) => p.name).filter(Boolean).join(', '),
-      developers: (item.basic_info?.developers || []).map((d: any) => d.name).filter(Boolean).join(', '),
+      publishers: (item.basic_info?.publishers || []).map((p: any) => unescapeHtml(p.name)).filter(Boolean).join(', '),
+      developers: (item.basic_info?.developers || []).map((d: any) => unescapeHtml(d.name)).filter(Boolean).join(', '),
       headerUrl,
     };
     extraDetailsCache.set(appId, details);
@@ -447,7 +446,7 @@ function collectLibraryCollections(appFilter?: AppFilter): {
       posterUrl: `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`,
       fallbackPosterUrl: `/assets/${appId}/header.jpg`,
       playtimeMinutes: Number(ov?.minutes_playtime_forever || 0),
-      reviewPercent: meta?.reviewPercent ?? Number(ov?.review_percentage || 0),
+      reviewPercent: meta?.reviewPercent ?? Number(ov?.review_percentage_with_bombs ?? ov?.review_percentage_without_bombs ?? ov?.review_percentage ?? 0),
       reviewCount: meta?.reviewCount ?? 0,
       releaseYear: yearStr,
       releaseTimestamp: relTs,
@@ -487,7 +486,7 @@ export function LibraryRouletteModal({ appFilter, onClose }: LibraryRouletteModa
   useEffect(() => {
     requestAllLibraryMeta();
     ensureTagsLoaded().then(() => rerender());
-    const unsubMeta = onMetaUpdate(() => rerender());
+    const unsubMeta = onMetaBatchUpdate(() => rerender());
 
     const targetWin = getTargetDocument().defaultView || window;
     const stopDrag = () => {

@@ -91,9 +91,12 @@ export function initStoreSalesMasterModule(cfg: StoreWebkitConfig): void {
 
   const getCurrencySymbol = () => (currentCurrencyMode === 'USD' ? '$' : '₽');
 
+  const escapeHtml = (s: string) =>
+    String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
   const updateStatus = (message: string, isLoading = false) => {
     const el = document.getElementById('salesMasterHeaderStatus');
-    if (el) el.innerHTML = message + (isLoading ? ' <span class="sm-spinner"></span>' : '');
+    if (el) el.innerHTML = escapeHtml(message) + (isLoading ? ' <span class="sm-spinner"></span>' : '');
     if (searchBtn) {
       searchBtn.disabled = isLoading;
       if (!isLoading) searchBtn.textContent = 'Обновить %';
@@ -594,7 +597,7 @@ export function initStoreSalesMasterModule(cfg: StoreWebkitConfig): void {
         li.dataset.id = it.id;
         li.dataset.type = it.type;
         const priceStr = it.price !== null ? `${Math.round(it.price).toLocaleString('ru-RU')} ₽` : 'N/A';
-        li.innerHTML = `<span class="sm-edit-title-text">${it.title}</span><span class="sm-edit-price">${priceStr}</span>`;
+        li.innerHTML = `<span class="sm-edit-title-text">${escapeHtml(it.title)}</span><span class="sm-edit-price">${escapeHtml(priceStr)}</span>`;
         li.onclick = () => {
           em.querySelectorAll('li.selected').forEach((s) => s.classList.remove('selected'));
           li.classList.add('selected');
@@ -1104,8 +1107,13 @@ export function initStoreSalesMasterModule(cfg: StoreWebkitConfig): void {
   };
 
   setTimeout(addButton, 550);
+  let smObsTimer: ReturnType<typeof setTimeout> | null = null;
   const obs = new MutationObserver(() => {
-    if (!document.querySelector('.salesMaster_button')) addButton();
+    if (document.querySelector('.salesMaster_button') || smObsTimer) return;
+    smObsTimer = setTimeout(() => {
+      smObsTimer = null;
+      if (!document.querySelector('.salesMaster_button')) addButton();
+    }, 250);
   });
   if (document.body) obs.observe(document.body, { childList: true, subtree: true });
 }

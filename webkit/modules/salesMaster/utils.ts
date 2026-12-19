@@ -1,3 +1,4 @@
+import { unescapeHtml } from '../../shared/steamText';
 import { fetchViaBackend, idbGet, idbSet } from '../../shared/ipc';
 import { SmOfferItem, SmScrapedSteamOffer } from './types';
 
@@ -282,7 +283,7 @@ export async function smGetEnglishSteamGameName(): Promise<string> {
     try {
       const json = JSON.parse(res.body);
       const item = json?.response?.store_items?.[0];
-      return typeof item?.name === 'string' ? item.name.trim() : '';
+      return typeof item?.name === 'string' ? unescapeHtml(item.name).trim() : '';
     } catch {
       return '';
     }

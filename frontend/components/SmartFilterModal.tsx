@@ -103,7 +103,7 @@ const EA_OPTIONS: Array<{ id: EarlyAccessMode; label: string }> = [
 ];
 
 export function SmartFilterModal({ scope, scopeTitle, games, onClose }: SmartFilterModalProps) {
-  const [, rerender] = React.useReducer((n: number) => n + 1, 0);
+  const [tick, rerender] = React.useReducer((n: number) => n + 1, 0);
   const [tagQuery, setTagQuery] = useState('');
   const [yearQuery, setYearQuery] = useState('');
   const [presetName, setPresetName] = useState('');
@@ -133,6 +133,7 @@ export function SmartFilterModal({ scope, scopeTitle, games, onClose }: SmartFil
   const [ratMinStr, setRatMinStr] = useState(() => (state.ratingMin !== null ? String(state.ratingMin) : ''));
   const [ratMaxStr, setRatMaxStr] = useState(() => (state.ratingMax !== null ? String(state.ratingMax) : ''));
   const rangeTimerRef = useRef<any>(null);
+  const commitRangesRef = useRef<() => void>(() => {});
 
   const syncInputsFromState = () => {
     const cur = getFilterState(scope);
@@ -143,9 +144,16 @@ export function SmartFilterModal({ scope, scopeTitle, games, onClose }: SmartFil
   };
 
   useEffect(() => {
+    syncInputsFromState();
     ensureTagsLoaded().then(() => setTagsReady(true));
     const unsubF = subscribeFilters((changedScope) => {
-      if (changedScope === scope || changedScope === 'collection:*') rerender();
+      if (changedScope === scope || changedScope === 'collection:*') {
+        const activeEl = getTargetDocument().activeElement;
+        if (!activeEl || activeEl.tagName !== 'INPUT') {
+          syncInputsFromState();
+        }
+        rerender();
+      }
     });
     const unsubP = onFetchProgress(setFetchStatus);
 
@@ -170,7 +178,7 @@ export function SmartFilterModal({ scope, scopeTitle, games, onClose }: SmartFil
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        commitRangesNow();
+        commitRangesRef.current();
         onClose();
       }
     };
@@ -189,14 +197,21 @@ export function SmartFilterModal({ scope, scopeTitle, games, onClose }: SmartFil
     };
   }, [scope]);
 
+  const parseFiniteOrNull = (val: string): number | null => {
+    const trimmed = val.trim();
+    if (trimmed === '') return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  };
+
   const scheduleRangeCommit = (rMin: string, rMax: string, pMin: string, pMax: string) => {
     if (rangeTimerRef.current) clearTimeout(rangeTimerRef.current);
     rangeTimerRef.current = setTimeout(() => {
       setRangeFilters(scope, {
-        reviewCountMin: rMin.trim() === '' ? null : Number(rMin),
-        reviewCountMax: rMax.trim() === '' ? null : Number(rMax),
-        ratingMin: pMin.trim() === '' ? null : Number(pMin),
-        ratingMax: pMax.trim() === '' ? null : Number(pMax),
+        reviewCountMin: parseFiniteOrNull(rMin),
+        reviewCountMax: parseFiniteOrNull(rMax),
+        ratingMin: parseFiniteOrNull(pMin),
+        ratingMax: parseFiniteOrNull(pMax),
       });
     }, 450);
   };
@@ -207,12 +222,13 @@ export function SmartFilterModal({ scope, scopeTitle, games, onClose }: SmartFil
       rangeTimerRef.current = null;
     }
     setRangeFilters(scope, {
-      reviewCountMin: revMinStr.trim() === '' ? null : Number(revMinStr),
-      reviewCountMax: revMaxStr.trim() === '' ? null : Number(revMaxStr),
-      ratingMin: ratMinStr.trim() === '' ? null : Number(ratMinStr),
-      ratingMax: ratMaxStr.trim() === '' ? null : Number(ratMaxStr),
+      reviewCountMin: parseFiniteOrNull(revMinStr),
+      reviewCountMax: parseFiniteOrNull(revMaxStr),
+      ratingMin: parseFiniteOrNull(ratMinStr),
+      ratingMax: parseFiniteOrNull(ratMaxStr),
     });
   };
+  commitRangesRef.current = commitRangesNow;
 
   const showNotice = (msg: string) => {
     setBulkNotice(msg);
@@ -280,6 +296,7 @@ export function SmartFilterModal({ scope, scopeTitle, games, onClose }: SmartFil
     state.ratingMax,
     Object.keys(state.activeTags).length,
     state.hiddenTags.size,
+    tick,
   ]);
 
   const tagSearchResults = useMemo(() => {
