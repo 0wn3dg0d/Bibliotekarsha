@@ -1,5 +1,5 @@
 import { solveScroogeUnits } from './solvers';
-import { addCandidateToCart, formatMoney } from './steamApi';
+import { addCandidateToCart, detectCurrencySymbol, formatMoney, getBudgetConfig } from './steamApi';
 import { escapeHtml } from './styles';
 import { ClusterAnalysis, PlanStepItem, ScroogeUnit, SoloDeal, WishlistGraphResult } from './types';
 import { analyzeWishlistGraph } from './wishlistAnalyzer';
@@ -326,6 +326,10 @@ export function renderWishlistTabView(
     let pool: ScroogeUnit[] = state.graph.scroogeUnits;
     if (state.noBonus) pool = pool.filter((u) => !u.hasBonusItems);
 
+    const bCfg = getBudgetConfig(sym);
+    if (state.budget <= 0) state.budget = bCfg.defaultBudget;
+    const budgetInp = body.querySelector<HTMLInputElement>('#bsh-sc-budget');
+    if (budgetInp && Number(budgetInp.value) !== state.budget) budgetInp.value = String(state.budget);
     const budgetCents = Math.round(state.budget * 100);
     const picked = solveScroogeUnits(pool, budgetCents, state.scroogeObj);
     state.selectedUnitIds.clear();
@@ -337,7 +341,7 @@ export function renderWishlistTabView(
     const gamesCount = picked.reduce((a, u) => a + u.appIds.length, 0);
     const pct = retailCents > 0 ? Math.round((savCents / retailCents) * 100) : 0;
 
-    const presets = [500, 1000, 2000, 3500];
+    const presets = bCfg.presets;
     const paretoHtml = `<div class="bsh-sc-pareto"><span class="bsh-sc-note" style="align-self:center;">Быстрый бюджет:</span>${presets
       .map((b) => {
         const p = solveScroogeUnits(pool, b * 100, state.scroogeObj);
@@ -398,7 +402,7 @@ export function renderWishlistTabView(
 
     out.querySelectorAll<HTMLButtonElement>('[data-preset-budget]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.budget = Number(btn.getAttribute('data-preset-budget') || 1500);
+        state.budget = Number(btn.getAttribute('data-preset-budget') || bCfg.defaultBudget);
         const inp = body.querySelector<HTMLInputElement>('#bsh-sc-budget');
         if (inp) inp.value = String(state.budget);
         drawContent();
@@ -413,7 +417,7 @@ export function renderWishlistTabView(
     if (state.mode === 'scrooge') {
       modeCtrl.innerHTML = `
         <span class="bsh-sc-note">Бюджет:</span>
-        <input type="number" class="bsh-sc-input" id="bsh-sc-budget" value="${state.budget}" min="50" step="100" />
+        <input type="number" class="bsh-sc-input" id="bsh-sc-budget" value="${state.budget || getBudgetConfig(state.graph?.currencySymbol || detectCurrencySymbol()).defaultBudget}" min="${getBudgetConfig(state.graph?.currencySymbol || detectCurrencySymbol()).min}" step="${getBudgetConfig(state.graph?.currencySymbol || detectCurrencySymbol()).step}" />
         <select class="bsh-sc-select" id="bsh-sc-scrooge-obj">
           <option value="savings" ${state.scroogeObj === 'savings' ? 'selected' : ''}>Макс. экономия</option>
           <option value="games" ${state.scroogeObj === 'games' ? 'selected' : ''}>Макс. игр</option>

@@ -10,9 +10,28 @@ export function getSessionId(): string {
 }
 
 export function getCountryCode(): string {
+  try {
+    const rawCfg = document.getElementById('application_config')?.getAttribute('data-config');
+    if (rawCfg) {
+      const cfg = JSON.parse(rawCfg);
+      if (typeof cfg?.COUNTRY === 'string' && /^[A-Z]{2}$/i.test(cfg.COUNTRY)) {
+        return cfg.COUNTRY.toUpperCase();
+      }
+    }
+  } catch {}
   const raw = getCookie('steamCountry');
   const m = raw.match(/^([A-Z]{2})/i);
   return m ? m[1].toUpperCase() : 'RU';
+}
+
+export function getBudgetConfig(symbol: string): { defaultBudget: number; step: number; min: number; presets: number[] } {
+  if (symbol === '₸') return { defaultBudget: 10000, step: 500, min: 500, presets: [3000, 6000, 12000, 25000] };
+  if (symbol === '₴') return { defaultBudget: 1000, step: 50, min: 50, presets: [300, 600, 1200, 2500] };
+  if (symbol === 'руб.') return { defaultBudget: 1500, step: 100, min: 50, presets: [500, 1000, 2000, 3500] };
+  if (symbol === '$' || symbol === '€' || symbol === '£') {
+    return { defaultBudget: 25, step: 5, min: 5, presets: [10, 25, 50, 100] };
+  }
+  return { defaultBudget: 1000, step: 50, min: 10, presets: [300, 600, 1200, 2500] };
 }
 
 export function formatMoney(cents: number, symbol: string): string {
@@ -33,6 +52,8 @@ export function detectCurrencySymbol(sampleFormatted?: string): string {
     if (/€/.test(sampleFormatted)) return '€';
     if (/£/.test(sampleFormatted)) return '£';
     if (/\$/.test(sampleFormatted)) return '$';
+    const extracted = sampleFormatted.replace(/[\d\s.,\u00A0-]/g, '').trim();
+    if (extracted) return extracted;
   }
   const cc = getCountryCode();
   if (cc === 'RU') return 'руб.';

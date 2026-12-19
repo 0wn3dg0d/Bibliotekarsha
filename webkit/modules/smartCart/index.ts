@@ -10,7 +10,7 @@ const wishlistState: WishlistTabState = {
   mode: 'clusters',
   noBonus: false,
   query: '',
-  budget: 1500,
+  budget: 0,
   scroogeObj: 'savings',
   selectedUnitIds: new Set<string>(),
 };
