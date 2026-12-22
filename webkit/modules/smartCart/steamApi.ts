@@ -1,4 +1,12 @@
-import { ExactBundleData, ExactBundleItem, RawCartEntry, ResolvedBundle, ResolvedBundleMap } from './types';
+import { unescapeHtml } from '../../shared/steamText';
+import {
+  ExactBundleData,
+  ExactBundleItem,
+  RawCartEntry,
+  ResolvedBundle,
+  ResolvedBundleMap,
+  ResolvedBundlePackage,
+} from './types';
 
 function getCookie(name: string): string {
   const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
@@ -94,7 +102,14 @@ export function detectCurrencySymbol(sampleFormatted?: string, ccOverride?: stri
   return '$';
 }
 
+export function applyBundleDiscount(priceCents: number, bundleDiscountPct: number): number {
+  if (priceCents <= 0) return 0;
+  if (!bundleDiscountPct || bundleDiscountPct <= 0) return priceCents;
+  return Math.round((priceCents * (100 - bundleDiscountPct)) / 100);
+}
+
 export function extractSelfPackageOption(item: any): {
+  hasOption: boolean;
   pkgId: number;
   priceCents: number;
   discountPct: number;
@@ -108,6 +123,7 @@ export function extractSelfPackageOption(item: any): {
     (item?.best_purchase_option?.packageid && !item?.best_purchase_option?.bundleid ? item.best_purchase_option : null);
 
   return {
+    hasOption: Boolean(selfPkg && selfPkg.final_price_in_cents !== undefined && selfPkg.final_price_in_cents !== null),
     pkgId: Number(selfPkg?.packageid || 0),
     priceCents: Number(selfPkg?.final_price_in_cents || 0),
     discountPct: Number(selfPkg?.discount_pct || 0),
@@ -265,20 +281,95 @@ export async function resolveBundles(
 ): Promise<ResolvedBundleMap> {
   const map: ResolvedBundleMap = {};
   const unique = Array.from(new Set(bundleIds.filter((n) => n > 0)));
-  const chunkSize = 30;
+  const chunkSize = 15;
   for (let i = 0; i < unique.length; i += chunkSize) {
     const chunk = unique.slice(i, i + chunkSize);
+    const input = JSON.stringify({
+      ids: chunk.map((bundleid) => ({ bundleid })),
+      context: { language: 'russian', country_code: cc, steam_realm: 1 },
+      data_request: {
+        include_all_purchase_options: true,
+        include_best_purchase_option: true,
+        include_included_items: true,
+        included_item_data_request: {
+          include_best_purchase_option: true,
+        },
+      },
+    });
     try {
       const res = await fetch(
-        `https://store.steampowered.com/actions/ajaxresolvebundles?bundleids=${chunk.join(',')}&cc=${cc}&l=russian`,
-        { credentials: 'include' }
+        `https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(input)}`
       );
       if (res.ok) {
-        const arr = await res.json();
-        if (Array.isArray(arr)) {
-          for (const b of arr) {
-            if (b?.bundleid) map[Number(b.bundleid)] = b as ResolvedBundle;
+        const json = await res.json();
+        const items: any[] = Array.isArray(json?.response?.store_items) ? json.response.store_items : [];
+        for (const raw of items) {
+          if (!raw || raw.success !== 1 || raw.visible === false) continue;
+          const bid = Number(raw.id || 0);
+          if (!bid) continue;
+          const opts: any[] = Array.isArray(raw.purchase_options) ? raw.purchase_options : [];
+          const bundleOpt =
+            (Number(raw.best_purchase_option?.bundleid || 0) === bid ? raw.best_purchase_option : null) ||
+            opts.find((o) => Number(o?.bundleid || 0) === bid) ||
+            raw.best_purchase_option ||
+            null;
+          const rawPkgs: any[] = Array.isArray(raw.included_items?.included_packages)
+            ? raw.included_items.included_packages
+            : [];
+          const packages: ResolvedBundlePackage[] = [];
+          const seenPkgs = new Set<number>();
+          for (const p of rawPkgs) {
+            if (!p || p.success !== 1 || p.visible === false) continue;
+            const pkgId = Number(p.id || 0);
+            if (!pkgId || seenPkgs.has(pkgId)) continue;
+            seenPkgs.add(pkgId);
+            const selfOpt = extractSelfPackageOption(p);
+            const appIds: number[] = Array.isArray(p.included_appids)
+              ? p.included_appids.map(Number).filter((n: number) => n > 0)
+              : Number(p.appid || 0) > 0
+              ? [Number(p.appid)]
+              : [];
+            packages.push({
+              pkgId,
+              appIds,
+              priceCents: selfOpt.priceCents,
+              hasPrice: selfOpt.hasOption,
+              formatted: selfOpt.formatted,
+            });
           }
+          const baseDiscount = Number(bundleOpt?.bundle_discount_pct || 0);
+          const finalPrice = Number(bundleOpt?.final_price_in_cents || 0);
+          const allPricesKnown = packages.length > 0 && packages.every((p) => p.hasPrice);
+          let computedFullCents = 0;
+          if (allPricesKnown) {
+            for (const p of packages) {
+              computedFullCents += applyBundleDiscount(p.priceCents, baseDiscount);
+            }
+          }
+          const formulaMatches =
+            allPricesKnown &&
+            finalPrice > 0 &&
+            Math.abs(computedFullCents - finalPrice) <= packages.length;
+          let discountEndDate = 0;
+          const activeDiscounts: any[] = Array.isArray(bundleOpt?.active_discounts) ? bundleOpt.active_discounts : [];
+          for (const d of activeDiscounts) {
+            const end = Number(d?.discount_end_date || 0);
+            if (end > 0 && (discountEndDate === 0 || end < discountEndDate)) discountEndDate = end;
+          }
+          map[bid] = {
+            bundleid: bid,
+            name: unescapeHtml(raw.name || bundleOpt?.purchase_option_name || `Bundle #${bid}`),
+            final_price: finalPrice,
+            bundle_base_discount: baseDiscount,
+            formatted_final_price: String(bundleOpt?.formatted_final_price || ''),
+            mustPurchaseAsSet: Boolean(bundleOpt?.must_purchase_as_set),
+            packages,
+            packageids: packages.map((p) => p.pkgId),
+            appids: packages.map((p) => p.appIds[0] || 0),
+            allPricesKnown,
+            formulaMatches,
+            discountEndDate,
+          } as ResolvedBundle;
         }
       }
     } catch {}

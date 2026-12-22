@@ -169,6 +169,14 @@ export interface RawCartEntry {
   priceCents: number;
 }
 
+export interface ResolvedBundlePackage {
+  pkgId: number;
+  appIds: number[];
+  priceCents: number;
+  hasPrice: boolean;
+  formatted: string;
+}
+
 export interface ResolvedBundle {
   bundleid: number;
   name: string;
@@ -176,6 +184,12 @@ export interface ResolvedBundle {
   appids: number[];
   final_price: number;
   bundle_base_discount: number;
+  formatted_final_price: string;
+  mustPurchaseAsSet: boolean;
+  packages: ResolvedBundlePackage[];
+  allPricesKnown: boolean;
+  formulaMatches: boolean;
+  discountEndDate: number;
 }
 
 export type ResolvedBundleMap = Record<number, ResolvedBundle>;

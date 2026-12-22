@@ -1,13 +1,15 @@
+import { unescapeHtml } from '../../shared/steamText';
 import { DominoCandidate, findBestDominoPair, solveDisjointSetCover } from './solvers';
 import {
+  applyBundleDiscount,
   detectCurrencySymbol,
   extractSelfPackageOption,
   fetchExactBundleData,
   fetchGetItems,
   fetchUserData,
-  resolveCountryCode,
   readCartEntries,
   resolveBundles,
+  resolveCountryCode,
   runConcurrent,
 } from './steamApi';
 import { CartTarget, ExactBundleItem, PurchaseCandidate, ResolvedBundle, SmartCartResult } from './types';
@@ -45,11 +47,13 @@ export async function analyzeSmartCart(onProgress?: (msg: string) => void): Prom
     if (e.type === 'bundle') {
       const b = cartBundlesMap[e.id];
       if (b) {
-        b.packageids.forEach((pid, idx) => {
-          const aid = Number(b.appids[idx] || 0);
-          if (aid > 0) bundleIncludedApps.add(aid);
-          if (!ownedPackages.has(pid) && !(aid && ownedApps.has(aid))) targetPkgIdsSet.add(pid);
-        });
+        for (const p of b.packages) {
+          p.appIds.forEach((aid) => bundleIncludedApps.add(aid));
+          const isOwned =
+            (p.pkgId > 0 && ownedPackages.has(p.pkgId)) ||
+            (p.appIds.length > 0 && p.appIds.every((aid) => ownedApps.has(aid)));
+          if (!isOwned) targetPkgIdsSet.add(p.pkgId);
+        }
       }
     } else if (e.id > 0) {
       targetPkgIdsSet.add(e.id);
@@ -103,11 +107,17 @@ export async function analyzeSmartCart(onProgress?: (msg: string) => void): Prom
     if (!pkgId) continue;
     const appId = Number(it?.appid || it?.included_appids?.[0] || 0);
     if (appId > 0) targetAppIds.add(appId);
+    if (Array.isArray(it?.included_appids)) {
+      it.included_appids.forEach((a: any) => {
+        const aid = Number(a || 0);
+        if (aid > 0) targetAppIds.add(aid);
+      });
+    }
 
     const selfOpt = extractSelfPackageOption(it);
     if (!sampleFormattedPrice && selfOpt.formatted) sampleFormattedPrice = selfOpt.formatted;
 
-    const name = String(it?.name || `Package #${pkgId}`);
+    const name = unescapeHtml(it?.name || `Package #${pkgId}`);
     targets.push({ packageId: pkgId, appId, name, basePriceCents: selfOpt.priceCents });
 
     if (selfOpt.priceCents > 0) {
@@ -132,16 +142,10 @@ export async function analyzeSmartCart(onProgress?: (msg: string) => void): Prom
   const appItems = await fetchGetItems(Array.from(targetAppIds).map((appid) => ({ appid })), cc, true);
 
   const candidateBundleIds = new Set<number>(cartBundleIds);
-  const bundleMustSetMap = new Map<number, boolean>();
-
   for (const it of appItems) {
     const opts: any[] = Array.isArray(it?.purchase_options) ? it.purchase_options : [];
     for (const o of opts) {
-      if (o?.bundleid) {
-        const bid = Number(o.bundleid);
-        candidateBundleIds.add(bid);
-        bundleMustSetMap.set(bid, Boolean(o.must_purchase_as_set));
-      }
+      if (o?.bundleid) candidateBundleIds.add(Number(o.bundleid));
       if (!sampleFormattedPrice && o?.formatted_final_price) sampleFormattedPrice = o.formatted_final_price;
     }
   }
@@ -151,34 +155,77 @@ export async function analyzeSmartCart(onProgress?: (msg: string) => void): Prom
   const exactItemsByBundle = new Map<number, { unownedPkgIds: number[]; unownedItems: ExactBundleItem[] }>();
 
   for (const b of Object.values(allBundlesMap)) {
-    const coveredTargets = b.packageids.filter((pid) => targetPkgIdsSet.has(pid));
-    if (coveredTargets.length === 0) continue;
+    if (!sampleFormattedPrice && b.formatted_final_price) sampleFormattedPrice = b.formatted_final_price;
 
     let ownedCount = 0;
     const unownedPkgs: number[] = [];
-    b.packageids.forEach((pid, idx) => {
-      const aid = b.appids[idx];
-      const isOwned = ownedPackages.has(pid) || Boolean(aid && ownedApps.has(aid));
-      if (isOwned) ownedCount++;
-      else unownedPkgs.push(pid);
-    });
+    const exactItems: ExactBundleItem[] = [];
+    let sumCents = 0;
+    let allKnown = b.packages.length > 0;
 
-    const mustSet = bundleMustSetMap.get(b.bundleid) ?? false;
-    if (mustSet && ownedCount > 0) continue;
+    for (const p of b.packages) {
+      const isOwned =
+        (p.pkgId > 0 && ownedPackages.has(p.pkgId)) ||
+        (p.appIds.length > 0 && p.appIds.every((aid) => ownedApps.has(aid)));
+      if (isOwned) {
+        ownedCount++;
+      } else {
+        unownedPkgs.push(p.pkgId);
+        if (!p.hasPrice) {
+          allKnown = false;
+        } else {
+          const withDisc = applyBundleDiscount(p.priceCents, b.bundle_base_discount);
+          exactItems.push({ pkgId: p.pkgId, appIds: p.appIds, finalWithBundleCents: withDisc });
+          sumCents += withDisc;
+        }
+      }
+    }
+
+    const coveredTargets = unownedPkgs.filter((pid) => targetPkgIdsSet.has(pid));
+    if (coveredTargets.length === 0) continue;
+
+    if (b.mustPurchaseAsSet && ownedCount > 0) continue;
 
     if (ownedCount === 0) {
+      if (b.final_price > 0) {
+        candidates.push({
+          key: `bundle:${b.bundleid}`,
+          type: 'bundle',
+          id: b.bundleid,
+          name: b.name,
+          url: `https://store.steampowered.com/bundle/${b.bundleid}/`,
+          priceCents: b.final_price,
+          coveredTargetPkgIds: coveredTargets,
+          bonusCount: Math.max(0, unownedPkgs.length - coveredTargets.length),
+          mustPurchaseAsSet: b.mustPurchaseAsSet,
+          ownedInBundleCount: 0,
+          totalInBundleCount: b.packages.length,
+          step: 1,
+        });
+        if (b.mustPurchaseAsSet || (allKnown && b.formulaMatches)) {
+          exactItemsByBundle.set(b.bundleid, {
+            unownedPkgIds: unownedPkgs,
+            unownedItems: !b.mustPurchaseAsSet && allKnown && b.formulaMatches ? exactItems : [],
+          });
+        }
+      }
+    } else if (allKnown && b.formulaMatches && sumCents > 0) {
+      exactItemsByBundle.set(b.bundleid, {
+        unownedPkgIds: unownedPkgs,
+        unownedItems: exactItems,
+      });
       candidates.push({
         key: `bundle:${b.bundleid}`,
         type: 'bundle',
         id: b.bundleid,
         name: b.name,
         url: `https://store.steampowered.com/bundle/${b.bundleid}/`,
-        priceCents: Number(b.final_price || 0),
+        priceCents: sumCents,
         coveredTargetPkgIds: coveredTargets,
         bonusCount: Math.max(0, unownedPkgs.length - coveredTargets.length),
-        mustPurchaseAsSet: mustSet,
-        ownedInBundleCount: 0,
-        totalInBundleCount: b.packageids.length,
+        mustPurchaseAsSet: false,
+        ownedInBundleCount: ownedCount,
+        totalInBundleCount: b.packages.length,
         step: 1,
       });
     } else {
@@ -189,11 +236,11 @@ export async function analyzeSmartCart(onProgress?: (msg: string) => void): Prom
   if (partiallyOwnedToFetch.length > 0) {
     let done = 0;
     const total = partiallyOwnedToFetch.length;
-    onProgress?.(`Уточняем персональные цены наборов (0/${total})...`);
+    onProgress?.(`Уточняем цены наборов (0/${total})...`);
     await runConcurrent(partiallyOwnedToFetch, 4, async (b) => {
       const exact = await fetchExactBundleData(b.bundleid, ownedPackages, ownedApps);
       done++;
-      onProgress?.(`Уточняем персональные цены наборов (${done}/${total})...`);
+      onProgress?.(`Уточняем цены наборов (${done}/${total})...`);
       if (!exact || exact.priceCents <= 0 || exact.mustPurchaseAsSet) return;
 
       const coveredTargets = exact.unownedPkgIds.filter((pid) => targetPkgIdsSet.has(pid));
@@ -214,8 +261,8 @@ export async function analyzeSmartCart(onProgress?: (msg: string) => void): Prom
         coveredTargetPkgIds: coveredTargets,
         bonusCount: Math.max(0, exact.unownedPkgIds.length - coveredTargets.length),
         mustPurchaseAsSet: false,
-        ownedInBundleCount: b.packageids.length - exact.unownedPkgIds.length,
-        totalInBundleCount: b.packageids.length,
+        ownedInBundleCount: Math.max(0, b.packages.length - exact.unownedPkgIds.length),
+        totalInBundleCount: b.packages.length,
         step: 1,
       });
     });
@@ -228,11 +275,11 @@ export async function analyzeSmartCart(onProgress?: (msg: string) => void): Prom
   );
   let optimalTotalCents = plan.reduce((acc, c) => acc + c.priceCents, 0);
 
-  const ctsBundleCands = candidates.filter(
-    (c) => c.type === 'bundle' && !c.mustPurchaseAsSet && exactItemsByBundle.has(c.id)
+  const dominoBundleCands = candidates.filter(
+    (c) => c.type === 'bundle' && exactItemsByBundle.has(c.id)
   );
-  if (ctsBundleCands.length >= 2 && targetPkgIds.length >= 2) {
-    const dominoInputs: DominoCandidate[] = ctsBundleCands.map((c) => {
+  if (dominoBundleCands.length >= 2 && targetPkgIds.length >= 2) {
+    const dominoInputs: DominoCandidate[] = dominoBundleCands.map((c) => {
       const ex = exactItemsByBundle.get(c.id)!;
       return {
         id: c.id,
@@ -240,13 +287,14 @@ export async function analyzeSmartCart(onProgress?: (msg: string) => void): Prom
         coveredTargetIds: c.coveredTargetPkgIds,
         unownedItemIds: ex.unownedPkgIds,
         unownedItems: ex.unownedItems,
+        mustPurchaseAsSet: c.mustPurchaseAsSet,
         matchBy: 'pkg',
       };
     });
     const dom = findBestDominoPair(targetPkgIds, dominoInputs, optimalTotalCents);
     if (dom) {
-      const first = ctsBundleCands[dom.firstIndex];
-      const second = ctsBundleCands[dom.secondIndex];
+      const first = dominoBundleCands[dom.firstIndex];
+      const second = dominoBundleCands[dom.secondIndex];
       optimalTotalCents = dom.totalCostCents;
       plan = [
         { ...first, coveredTargetPkgIds: dom.firstCoveredTargets, step: 1 },

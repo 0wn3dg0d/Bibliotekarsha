@@ -81,6 +81,7 @@ export interface DominoCandidate {
   coveredTargetIds: number[];
   unownedItemIds: number[];
   unownedItems: ExactBundleItem[];
+  mustPurchaseAsSet?: boolean;
   matchBy: 'app' | 'pkg';
 }
 
@@ -109,6 +110,8 @@ export function findBestDominoPair(
       if (i === j) continue;
       const a = candidates[i];
       const b = candidates[j];
+
+      if (b.mustPurchaseAsSet || !Array.isArray(b.unownedItems) || b.unownedItems.length === 0) continue;
 
       const union = new Set<number>();
       a.coveredTargetIds.forEach((id) => { if (targetSet.has(id)) union.add(id); });

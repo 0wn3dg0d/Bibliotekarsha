@@ -1,19 +1,20 @@
+import { unescapeHtml } from '../../shared/steamText';
 import { DominoCandidate, findBestDominoPair, solveDisjointSetCover } from './solvers';
 import {
+  applyBundleDiscount,
   detectCurrencySymbol,
   extractSelfPackageOption,
   fetchExactBundleData,
   fetchGetItems,
   fetchUserData,
-  resolveCountryCode,
   resolveBundles,
+  resolveCountryCode,
   runConcurrent,
 } from './steamApi';
 import {
   ClusterAnalysis,
   ExactBundleItem,
   PlanStepItem,
-  ResolvedBundle,
   ScroogeUnit,
   SoloDeal,
   WishlistGraphResult,
@@ -66,7 +67,6 @@ export async function analyzeWishlistGraph(
   let sampleFormattedPrice = '';
   const appInfo = new Map<number, { name: string; pkgId: number; priceCents: number; discountPct: number }>();
   const candidateBundleIds = new Set<number>();
-  const bundleMustSetMap = new Map<number, boolean>();
 
   for (const it of appItems) {
     const appId = Number(it?.appid || it?.id || 0);
@@ -78,7 +78,7 @@ export async function analyzeWishlistGraph(
     if (onlyDiscounted && selfPkg.discountPct <= 0) continue;
 
     appInfo.set(appId, {
-      name: String(it?.name || `App #${appId}`),
+      name: unescapeHtml(it?.name || `App #${appId}`),
       pkgId: selfPkg.pkgId,
       priceCents: selfPkg.priceCents,
       discountPct: selfPkg.discountPct,
@@ -86,11 +86,7 @@ export async function analyzeWishlistGraph(
 
     const opts: any[] = Array.isArray(it?.purchase_options) ? it.purchase_options : [];
     for (const o of opts) {
-      if (o?.bundleid) {
-        const bid = Number(o.bundleid);
-        candidateBundleIds.add(bid);
-        bundleMustSetMap.set(bid, Boolean(o.must_purchase_as_set));
-      }
+      if (o?.bundleid) candidateBundleIds.add(Number(o.bundleid));
     }
   }
 
@@ -107,53 +103,61 @@ export async function analyzeWishlistGraph(
   }
 
   const bundleIdsArr = Array.from(candidateBundleIds);
-  onProgress?.(`Загружаем состав ${bundleIdsArr.length} наборов...`);
+  onProgress?.(`Загружаем состав и цены ${bundleIdsArr.length} наборов...`);
   const bundlesMap = await resolveBundles(bundleIdsArr, cc, (done, total) =>
-    onProgress?.(`Загружаем состав наборов (${done}/${total})...`)
+    onProgress?.(`Загружаем наборы (${done}/${total})...`)
   );
 
-  interface PartialBundleMeta {
-    b: ResolvedBundle;
-    ownedCount: number;
-    coveredAppIds: number[];
-    unownedAppIds: number[];
-    bonusPkgIds: number[];
-    retailCoveredSum: number;
-  }
-
   const graphBundles: GraphBundleCandidate[] = [];
-  const partialMetas: PartialBundleMeta[] = [];
-  const allBonusPkgIds = new Set<number>();
+  const toExactVerify: Array<{ cand: GraphBundleCandidate; priority: number; retailSum: number }> = [];
 
   for (const b of Object.values(bundlesMap)) {
-    const totalCount = b.packageids.length;
+    if (!sampleFormattedPrice && b.formatted_final_price) sampleFormattedPrice = b.formatted_final_price;
+    const totalCount = b.packages.length;
     if (totalCount === 0) continue;
 
     let ownedCount = 0;
-    const coveredAppIds: number[] = [];
-    const unownedAppIds: number[] = [];
-    const bonusPkgIds: number[] = [];
+    const coveredAppIdsSet = new Set<number>();
+    const unownedAppIdsSet = new Set<number>();
+    const unownedItems: ExactBundleItem[] = [];
+    let bonusCount = 0;
     let retailCoveredSum = 0;
+    let computedPriceCents = 0;
+    let allUnownedPricesKnown = true;
 
-    b.packageids.forEach((pid, idx) => {
-      const aid = Number(b.appids[idx] || 0);
-      const isOwned = ownedPackages.has(pid) || (aid > 0 && ownedApps.has(aid));
+    for (const p of b.packages) {
+      const isOwned =
+        (p.pkgId > 0 && ownedPackages.has(p.pkgId)) ||
+        (p.appIds.length > 0 && p.appIds.every((aid) => ownedApps.has(aid)));
       if (isOwned) {
         ownedCount++;
-      } else {
-        if (aid > 0) unownedAppIds.push(aid);
-        if (aid > 0 && appInfo.has(aid)) {
-          coveredAppIds.push(aid);
-          retailCoveredSum += appInfo.get(aid)!.priceCents;
-        } else if (pid > 0) {
-          bonusPkgIds.push(pid);
+        continue;
+      }
+      p.appIds.forEach((aid) => unownedAppIdsSet.add(aid));
+      let matchedWl = false;
+      for (const aid of p.appIds) {
+        if (appInfo.has(aid)) {
+          if (!coveredAppIdsSet.has(aid)) {
+            coveredAppIdsSet.add(aid);
+            retailCoveredSum += appInfo.get(aid)!.priceCents;
+          }
+          matchedWl = true;
         }
       }
-    });
+      if (!matchedWl) bonusCount++;
+      if (!p.hasPrice) {
+        allUnownedPricesKnown = false;
+      } else {
+        const discounted = applyBundleDiscount(p.priceCents, b.bundle_base_discount);
+        unownedItems.push({ pkgId: p.pkgId, appIds: p.appIds, finalWithBundleCents: discounted });
+        computedPriceCents += discounted;
+      }
+    }
 
+    const coveredAppIds = Array.from(coveredAppIdsSet);
+    const unownedAppIds = Array.from(unownedAppIdsSet);
     if (coveredAppIds.length === 0) continue;
-    const mustSet = bundleMustSetMap.get(b.bundleid) ?? false;
-    if (mustSet && ownedCount > 0) continue;
+    if (b.mustPurchaseAsSet && ownedCount > 0) continue;
 
     if (ownedCount === 0) {
       const priceCents = Number(b.final_price || 0);
@@ -166,86 +170,75 @@ export async function analyzeWishlistGraph(
         coveredAppIds,
         unownedAppIds,
         ownedCount: 0,
-        bonusCount: bonusPkgIds.length,
+        bonusCount,
         totalCount,
-        mustPurchaseAsSet: mustSet,
+        mustPurchaseAsSet: b.mustPurchaseAsSet,
         exactVerified: true,
+        unownedItems: !b.mustPurchaseAsSet && allUnownedPricesKnown && b.formulaMatches ? unownedItems : undefined,
       });
-    } else if (bonusPkgIds.length <= 3) {
-      bonusPkgIds.forEach((pid) => allBonusPkgIds.add(pid));
-      partialMetas.push({ b, ownedCount, coveredAppIds, unownedAppIds, bonusPkgIds, retailCoveredSum });
-    }
-  }
+    } else if (bonusCount <= 3) {
+      if (allUnownedPricesKnown && b.formulaMatches) {
+        if (computedPriceCents <= 0 || computedPriceCents >= retailCoveredSum) continue;
+        graphBundles.push({
+          bundleId: b.bundleid,
+          name: b.name,
+          url: `https://store.steampowered.com/bundle/${b.bundleid}/`,
+          priceCents: computedPriceCents,
+          coveredAppIds,
+          unownedAppIds,
+          ownedCount,
+          bonusCount,
+          totalCount,
+          mustPurchaseAsSet: false,
+          exactVerified: true,
+          unownedItems,
+        });
+      } else {
+        const estPriceCents = allUnownedPricesKnown
+          ? computedPriceCents
+          : applyBundleDiscount(retailCoveredSum, b.bundle_base_discount);
+        if (estPriceCents <= 0) continue;
+        if (allUnownedPricesKnown && estPriceCents >= retailCoveredSum) continue;
 
-  const bonusPkgPrice = new Map<number, number>();
-  if (allBonusPkgIds.size > 0) {
-    onProgress?.(`Проверяем цены ${allBonusPkgIds.size} доп. товаров в наборах...`);
-    const bonusItems = await fetchGetItems(
-      Array.from(allBonusPkgIds).map((packageid) => ({ packageid })),
-      cc,
-      false
-    );
-    for (const it of bonusItems) {
-      const pid = Number(it?.id || 0);
-      const selfPkg = extractSelfPackageOption(it);
-      if (pid > 0 && selfPkg.priceCents > 0) bonusPkgPrice.set(pid, selfPkg.priceCents);
-    }
-  }
-
-  const toExactVerify: Array<{ cand: GraphBundleCandidate; priority: number }> = [];
-  for (const pm of partialMetas) {
-    const baseDiscount = Number(pm.b.bundle_base_discount || 0);
-    let bonusSum = 0;
-    let allBonusKnown = true;
-    for (const pid of pm.bonusPkgIds) {
-      const p = bonusPkgPrice.get(pid);
-      if (p === undefined) {
-        allBonusKnown = false;
-        break;
+        const cand: GraphBundleCandidate = {
+          bundleId: b.bundleid,
+          name: b.name,
+          url: `https://store.steampowered.com/bundle/${b.bundleid}/`,
+          priceCents: estPriceCents,
+          coveredAppIds,
+          unownedAppIds,
+          ownedCount,
+          bonusCount,
+          totalCount,
+          mustPurchaseAsSet: false,
+          exactVerified: false,
+        };
+        const priority = (coveredAppIds.length > 1 ? 1000000 : 0) + (retailCoveredSum - estPriceCents);
+        toExactVerify.push({ cand, priority, retailSum: retailCoveredSum });
       }
-      bonusSum += p;
     }
-
-    if (!allBonusKnown) continue;
-
-    const estPriceCents = Math.round((pm.retailCoveredSum + bonusSum) * (1 - baseDiscount / 100));
-    if (estPriceCents <= 0 || estPriceCents >= pm.retailCoveredSum) continue;
-
-    const cand: GraphBundleCandidate = {
-      bundleId: pm.b.bundleid,
-      name: pm.b.name,
-      url: `https://store.steampowered.com/bundle/${pm.b.bundleid}/`,
-      priceCents: estPriceCents,
-      coveredAppIds: pm.coveredAppIds,
-      unownedAppIds: pm.unownedAppIds,
-      ownedCount: pm.ownedCount,
-      bonusCount: pm.bonusPkgIds.length,
-      totalCount: pm.b.packageids.length,
-      mustPurchaseAsSet: false,
-      exactVerified: false,
-    };
-    const priority = (pm.coveredAppIds.length > 1 ? 1000000 : 0) + (pm.retailCoveredSum - estPriceCents);
-    toExactVerify.push({ cand, priority });
   }
 
   toExactVerify.sort((a, b) => b.priority - a.priority);
   const verifySlice = toExactVerify.slice(0, 40);
-  const restClean = toExactVerify.slice(40).filter((x) => x.cand.bonusCount === 0).map((x) => x.cand);
+  const restClean = toExactVerify
+    .slice(40)
+    .filter((x) => x.cand.bonusCount === 0 && x.cand.priceCents < x.retailSum)
+    .map((x) => x.cand);
 
   if (verifySlice.length > 0) {
     let done = 0;
     const total = verifySlice.length;
-    onProgress?.(`Уточняем точные цены топ-наборов (0/${total})...`);
-    await runConcurrent(verifySlice, 2, async ({ cand }) => {
+    onProgress?.(`Резервная проверка наборов (0/${total})...`);
+    await runConcurrent(verifySlice, 2, async ({ cand, retailSum }) => {
       const exact = await fetchExactBundleData(cand.bundleId, ownedPackages, ownedApps);
       done++;
-      onProgress?.(`Уточняем точные цены топ-наборов (${done}/${total})...`);
+      onProgress?.(`Резервная проверка наборов (${done}/${total})...`);
       if (!exact) {
-        if (cand.bonusCount === 0) graphBundles.push(cand);
+        if (cand.bonusCount === 0 && cand.priceCents < retailSum) graphBundles.push(cand);
         return;
       }
       if (exact.mustPurchaseAsSet || exact.priceCents <= 0) return;
-      const retailSum = cand.coveredAppIds.reduce((a, id) => a + (appInfo.get(id)?.priceCents || 0), 0);
       if (exact.priceCents >= retailSum) return;
 
       cand.priceCents = exact.priceCents;
@@ -369,21 +362,20 @@ export async function analyzeWishlistGraph(
     let isDomino = false;
 
     if (comp.length <= 6) {
-      const ctsBundles = clusterBundles.filter(
-        (b) => !b.mustPurchaseAsSet && b.unownedItems && b.unownedItems.length > 0
-      );
-      const dominoInputs: DominoCandidate[] = ctsBundles.map((b) => ({
+      const dominoBundles = clusterBundles.filter((b) => b.unownedAppIds.length > 0);
+      const dominoInputs: DominoCandidate[] = dominoBundles.map((b) => ({
         id: b.bundleId,
         priceCents: b.priceCents,
         coveredTargetIds: b.coveredAppIds.filter((id) => compSet.has(id)),
         unownedItemIds: b.unownedAppIds,
-        unownedItems: b.unownedItems!,
+        unownedItems: b.unownedItems || [],
+        mustPurchaseAsSet: b.mustPurchaseAsSet,
         matchBy: 'app',
       }));
       const dom = findBestDominoPair(comp, dominoInputs, optimalTotalCents);
       if (dom) {
-        const a = ctsBundles[dom.firstIndex];
-        const b = ctsBundles[dom.secondIndex];
+        const a = dominoBundles[dom.firstIndex];
+        const b = dominoBundles[dom.secondIndex];
         optimalTotalCents = dom.totalCostCents;
         isDomino = true;
         optimalPlan = [

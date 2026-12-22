@@ -293,7 +293,7 @@ export function BshSettingsModal({ onClose, isNativePopup }: BshSettingsModalPro
           <span style={{ fontSize: '16px', fontWeight: 700, color: '#66c0f4' }}>
             ⚙ Настройки Bibliotekarsha
           </span>
-          <span style={{ fontSize: '12px', color: '#8f98a0' }}>v0.7.0</span>
+          <span style={{ fontSize: '12px', color: '#8f98a0' }}>v0.7.2</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button type="button" onClick={() => setBackupOpen(true)} className="bib-bsh-btn" title="Экспорт и импорт всех настроек и баз данных">
